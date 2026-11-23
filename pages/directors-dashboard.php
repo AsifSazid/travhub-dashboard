@@ -24,6 +24,9 @@ $base_ip_path = trim($ip_port, "/");
   <!-- TailwindCSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
 
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
   <!-- Tailwind Config -->
   <script>
     tailwind.config = {
@@ -53,13 +56,13 @@ $base_ip_path = trim($ip_port, "/");
     <link rel="stylesheet" href="../assets/css/directors-dashboard.css">
 </head>
 
-<body class="bg-[#F4F4F4] font-sans text-navy flex min-h-screen">
+<body class="bg-[#F4F4F4] font-sans text-navy flex h-screen overflow-hidden">
 
 <!-- Side overlay -->
 <div id="sideOverlay" onclick="closeSidebar()"></div>
 
 <!-- ════════ SIDEBAR ════════ -->
-<aside id="sidebar" class="w-64 bg-navy flex flex-col flex-shrink-0 min-h-screen sticky top-0">
+<aside id="sidebar" class="w-64 bg-navy flex flex-col flex-shrink-0 h-screen overflow-y-auto">
 
   <!-- Logo -->
   <div class="px-5 py-[22px] border-b border-white/[0.07]">
@@ -120,7 +123,7 @@ $base_ip_path = trim($ip_port, "/");
         <div class="w-[34px] h-[34px] rounded-[10px] bg-brand flex items-center justify-center text-[13px] font-bold text-navy flex-shrink-0"><?php echo $initialName ?></div>
         <div class="overflow-hidden">
           <p class="text-white font-medium truncate"><?php echo $_SESSION['user_name'] ?></p>
-          <p class="text-[#9ca3af] text-xs truncate">Managing Director</p>
+          <p class="text-[#9ca3af] text-xs truncate"><?php echo $_SESSION['designation'] ?></p>
         </div>
       </div>
       <a href="../auth/logout.php" class="flex items-center justify-center w-9 h-9 rounded-lg hover:bg-white/[0.08] transition-colors flex-shrink-0" title="Logout">
@@ -131,7 +134,7 @@ $base_ip_path = trim($ip_port, "/");
 </aside>
 
 <!-- ════════ MAIN ════════ -->
-<div class="flex-1 flex flex-col min-h-screen overflow-hidden">
+<div class="flex-1 flex flex-col h-screen overflow-hidden">
 
   <!-- Topbar -->
   <header class="bg-white border-b border-[#e8eaf0] px-5 py-[13px] flex items-center justify-between sticky top-0 z-50">
@@ -226,79 +229,21 @@ $base_ip_path = trim($ip_port, "/");
         </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-5">
+      <div class="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5">
 
-          <!-- Add / Edit Form -->
-          <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6">
-            <div id="form-title" class="text-[16px] font-bold text-navy mb-5">Add Director</div>
-            <input type="hidden" id="edit-id" value="" />
-        
-            <div class="form-group">
-              <label class="inp-label">Full Name *</label>
-              <input type="text" id="f-name" class="inp" placeholder="e.g. Arif Rahman" />
+          <!-- Add Director panel -->
+          <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6 flex flex-col items-center justify-center gap-4 min-h-[200px] text-center">
+            <div class="w-14 h-14 rounded-2xl bg-brand/10 flex items-center justify-center">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3da066" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
             </div>
-            <div class="form-group">
-              <label class="inp-label">Email *</label>
-              <input type="email" id="f-email" class="inp" placeholder="e.g. arif@example.com" />
+            <div>
+              <div class="text-[14.5px] font-bold text-navy mb-1">Add a Director</div>
+              <div class="text-[12px] text-navy/50 leading-relaxed">Fill in details across<br>3 simple steps</div>
             </div>
-            <div class="form-group">
-              <label class="inp-label">Phone *</label>
-              <input type="text" id="f-phone" class="inp" placeholder="e.g. 01700000000" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">Invest Amount *</label>
-              <input type="text" id="f-invest-amount" class="inp" placeholder="e.g. 1200000" />
-            </div>
-            
-            <!-- Address Fields -->
-            <div class="form-group">
-              <label class="inp-label">Address Line 1</label>
-              <input type="text" id="f-address-01" class="inp" placeholder="e.g. House #12, Road #5" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">Address Line 2</label>
-              <input type="text" id="f-address-02" class="inp" placeholder="e.g. Sector #10" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">City</label>
-              <input type="text" id="f-address-city" class="inp" placeholder="e.g. Dhaka" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">State</label>
-              <input type="text" id="f-address-state" class="inp" placeholder="e.g. Dhaka Division" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">ZIP Code</label>
-              <input type="text" id="f-address-zip" class="inp" placeholder="e.g. 1212" />
-            </div>
-            <div class="form-group">
-              <label class="inp-label">Country</label>
-              <input type="text" id="f-address-country" class="inp" placeholder="e.g. Bangladesh" />
-            </div>
-            
-            <div class="form-group">
-              <label class="inp-label">Status</label>
-              <select id="f-status" class="inp">
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-                <option value="suspended">Suspended</option>
-              </select>
-            </div>
-        
-            <!-- Ownership preview (only visible on edit with investment) -->
-            <div id="form-own-preview" class="bg-[#F4F4F4] rounded-xl p-4 mb-5" style="display:none">
-              <div class="text-[11.5px] font-semibold text-navy/50 mb-2">Current Investment</div>
-              <div class="flex justify-between items-center">
-                <span id="form-own-inv" class="text-[15px] font-bold text-navy">—</span>
-                <span id="form-own-pct" class="text-[13px] font-bold text-brand">—</span>
-              </div>
-              <div class="prog-track mt-2"><div class="prog-fill" id="form-own-bar" style="width:0%"></div></div>
-            </div>
-        
-            <button onclick="saveDir()" id="save-btn" class="w-full bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors flex items-center justify-center gap-2">
-              <span id="save-lbl">Add Director</span>
+            <button onclick="openAddDirectorWizard()" class="bg-brand text-white rounded-[10px] font-semibold text-[13px] px-6 py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors flex items-center gap-2">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add Director
             </button>
-            <button onclick="cancelEdit()" id="cancel-btn" class="mt-2 w-full bg-transparent text-navy border border-[#d4d7e3] rounded-[10px] font-semibold text-[13px] py-2.5 cursor-pointer hover:border-navy transition-colors" style="display:none">Cancel</button>
           </div>
         
           <!-- Directors Table -->
@@ -351,83 +296,79 @@ $base_ip_path = trim($ip_port, "/");
     <!-- ══ PROFIT / LOSS ══ -->
     <div id="page-profitloss" class="page">
 
-      <!-- Add P&L Entry -->
-      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6 mb-5">
-        <div class="text-[16px] font-bold text-navy mb-4">Record Profit / Loss</div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
-          <div>
-            <label class="inp-label">Type</label>
-            <select id="pl-type" class="inp">
-              <option value="profit">Profit</option>
-              <option value="loss">Loss</option>
-            </select>
-          </div>
-          <div>
-            <label class="inp-label">Amount (BDT)</label>
-            <input type="number" id="pl-amount" class="inp" placeholder="e.g. 50000" min="1" />
-          </div>
-          <div>
-            <label class="inp-label">Date</label>
-            <input type="date" id="pl-date" class="inp" />
-          </div>
-          <div>
-            <label class="inp-label">Note</label>
-            <input type="text" id="pl-note" class="inp" placeholder="Optional note" />
-          </div>
-        </div>
-        <button onclick="savePL()" class="mt-4 bg-brand text-white rounded-[10px] font-semibold text-[13px] px-6 py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors">Add Entry</button>
-      </div>
-
       <!-- KPI row -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
         <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5">
-          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Total Profit</div>
-          <div id="pl-tp" class="text-xl font-bold text-[#16a34a]">—</div>
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Revenue</div>
+          <div id="pl-rev" class="text-xl font-bold text-[#16a34a]">—</div>
         </div>
         <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5">
-          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Total Loss</div>
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">COGS + OpEx</div>
           <div id="pl-tl" class="text-xl font-bold text-red-500">—</div>
         </div>
         <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5">
-          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Net</div>
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Net P&L</div>
           <div id="pl-net" class="text-xl font-bold text-navy">—</div>
         </div>
         <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5">
-          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Entries</div>
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Active Days</div>
           <div id="pl-cnt" class="text-xl font-bold text-navy">—</div>
         </div>
       </div>
 
       <!-- Chart -->
       <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6 mb-5">
-        <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+
+        <!-- Row 1: title + period tabs -->
+        <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div id="pl-chart-label" class="text-[16px] font-bold text-navy">Monthly Overview</div>
-          <div class="flex items-center gap-2">
-            <?php foreach(['daily','weekly','monthly','yearly'] as $p): ?>
-            <button onclick="loadPL('<?=$p?>')" data-period="<?=$p?>" class="pl-period-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-[#e8eaf0] text-navy/55 hover:border-brand hover:text-brand transition-colors bg-transparent cursor-pointer <?=$p==='monthly'?'border-brand text-brand':''?>">
-              <?=ucfirst($p)?>
+          <div class="flex items-center gap-1 flex-wrap">
+            <?php
+              $periods = ['daily'=>'Daily','weekly'=>'Weekly','monthly'=>'Monthly','quarterly'=>'Quarterly','half_yearly'=>'Half-Yearly','yearly'=>'Yearly'];
+              foreach($periods as $key => $label):
+            ?>
+            <button onclick="switchPLPeriod('<?=$key?>')" data-period="<?=$key?>" class="pl-period-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-[#e8eaf0] text-navy/55 hover:border-brand hover:text-brand transition-colors bg-transparent cursor-pointer <?=$key==='monthly'?'border-brand text-brand':''?>">
+              <?=$label?>
             </button>
             <?php endforeach; ?>
           </div>
         </div>
+
+        <!-- Row 2: carousel navigation + jump-to selector -->
+        <div class="flex items-center gap-2 mb-4 flex-wrap">
+          <button id="pl-prev-btn" onclick="navPL(1)"
+            class="flex items-center gap-1 text-[12px] font-semibold px-3 py-1.5 rounded-lg border border-[#e8eaf0] text-navy/60 hover:border-brand hover:text-brand transition-colors bg-transparent cursor-pointer disabled:opacity-30 disabled:cursor-default">
+            ← Prev
+          </button>
+          <span id="pl-range-label" class="flex-1 text-center text-[13px] font-semibold text-navy/70 min-w-[160px]">Loading…</span>
+          <button id="pl-next-btn" onclick="navPL(-1)"
+            class="flex items-center gap-1 text-[12px] font-semibold px-3 py-1.5 rounded-lg border border-[#e8eaf0] text-navy/60 hover:border-brand hover:text-brand transition-colors bg-transparent cursor-pointer disabled:opacity-30 disabled:cursor-default">
+            Next →
+          </button>
+          <select id="pl-specific-sel" onchange="setPLSpecific(this.value)"
+            class="hidden text-[12px] font-medium px-3 py-1.5 rounded-lg border border-[#e8eaf0] text-navy/70 bg-white cursor-pointer hover:border-brand transition-colors outline-none">
+          </select>
+        </div>
+
         <canvas id="plChart" height="200"></canvas>
       </div>
 
       <!-- Records table -->
       <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-[#f0f2f7] text-[16px] font-bold text-navy">Transaction Records</div>
+        <div class="px-5 py-4 border-b border-[#f0f2f7] text-[16px] font-bold text-navy">Transaction Records <span class="text-[12px] font-normal text-navy/40">(P&L-relevant entries only)</span></div>
         <div class="table-scroll">
           <table>
             <thead>
               <tr>
                 <th class="th-left">Date</th>
                 <th class="th-right">Amount (BDT)</th>
+                <th class="th-center">Account Head</th>
                 <th class="th-center">Type</th>
                 <th class="th-left">Note</th>
               </tr>
             </thead>
             <tbody id="pl-tbody">
-              <tr><td colspan="4" class="text-center py-8 text-navy/35"><div class="section-loader"><div class="spin"></div></div></td></tr>
+              <tr><td colspan="5" class="text-center py-8 text-navy/35"><div class="section-loader"><div class="spin"></div></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -437,24 +378,47 @@ $base_ip_path = trim($ip_port, "/");
     <!-- ══ DIVIDEND ══ -->
     <div id="page-dividend" class="page">
 
-      <!-- Calculator -->
+      <!-- Calculator — P&L Month Selector -->
       <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6 mb-5">
-        <div class="text-[16px] font-bold text-navy mb-4">Dividend Calculator</div>
-        <div class="flex flex-wrap gap-3 items-end">
-          <div class="flex-1 min-w-[220px]">
-            <label class="inp-label">Total Profit Amount (BDT)</label>
-            <input type="number" id="div-profit" class="inp" placeholder="e.g. 240000" min="1" oninput="calcDiv()" />
+        <div class="flex items-center justify-between mb-1">
+          <div class="text-[16px] font-bold text-navy">Select P&amp;L Months</div>
+          <span id="div-sel-badge" style="display:none" class="text-[12px] font-semibold text-brand bg-brand/10 px-3 py-1 rounded-full"></span>
+        </div>
+        <div class="text-[11.5px] text-navy/45 mb-4">Select one or more months — their net profits will be summed for dividend calculation.</div>
+
+        <!-- Month checkboxes grid -->
+        <div id="div-months-grid" class="grid grid-cols-2 md:grid-cols-3 gap-2 mb-5">
+          <div class="col-span-3 flex items-center gap-2 py-4 text-navy/35 text-sm">
+            <div class="spin w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full"></div> Loading months…
           </div>
-          <div class="flex-1 min-w-[220px]">
+        </div>
+
+        <!-- Totals row -->
+        <div id="div-totals-row" style="display:none" class="flex flex-wrap gap-3 items-center bg-[#F4F4F4] rounded-xl px-4 py-3 mb-5">
+          <div class="flex-1 min-w-0">
+            <div class="text-[11px] font-semibold text-navy/45 uppercase tracking-wide mb-0.5">Selected Net Profit</div>
+            <div id="div-sel-total" class="text-[18px] font-bold text-navy">BDT 0.00</div>
+          </div>
+          <div class="text-[11.5px] text-navy/45">Formula: Dividend = (Ownership% ÷ 100) × Selected Net Profit</div>
+        </div>
+
+        <!-- Note + Bank + Disburse -->
+        <div class="flex flex-wrap gap-3 items-end pt-4 border-t border-[#f0f2f7]">
+          <div class="flex-1 min-w-[200px]">
             <label class="inp-label">Note (optional)</label>
             <input type="text" id="div-note" class="inp" placeholder="e.g. Q1 2025 dividend" />
           </div>
+          <div class="flex-1 min-w-[200px]">
+            <label class="inp-label">Bank Account <span class="text-red-400">*</span></label>
+            <select id="div-bank" class="inp">
+              <option value="">— Select Bank Account —</option>
+            </select>
+          </div>
           <button onclick="disburseDiv()" class="bg-brand text-white rounded-[10px] font-semibold text-[13px] px-5 py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors flex items-center gap-2">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-            Disburse & Save
+            Disburse &amp; Save
           </button>
         </div>
-        <div class="text-[11.5px] text-navy/45 mt-2.5">Formula: Dividend = (Ownership% ÷ 100) × Total Profit</div>
       </div>
 
       <!-- Breakdown table -->
@@ -532,6 +496,12 @@ $base_ip_path = trim($ip_port, "/");
       <label class="inp-label">Note</label>
       <input type="text" id="mi-note" class="inp" placeholder="e.g. Initial capital" value="Investment" />
     </div>
+    <div class="form-group">
+      <label class="inp-label">Bank Account <span class="text-red-400">*</span></label>
+      <select id="mi-bank" class="inp">
+        <option value="">— Select Bank Account —</option>
+      </select>
+    </div>
     <div id="mi-prev" class="bg-brand/10 border border-brand/25 rounded-xl p-4 mb-4" style="display:none">
       <div class="flex justify-between text-[13px] mb-2">
         <span class="text-navy/50 font-medium">New Investment</span>
@@ -572,6 +542,12 @@ $base_ip_path = trim($ip_port, "/");
       <label class="inp-label">Note</label>
       <input type="text" id="mw-note" class="inp" placeholder="Reason for withdrawal" value="Withdrawal" />
     </div>
+    <div class="form-group">
+      <label class="inp-label">Bank Account <span class="text-red-400">*</span></label>
+      <select id="mw-bank" class="inp">
+        <option value="">— Select Bank Account —</option>
+      </select>
+    </div>
     <div id="mw-prev" class="bg-red-50 border border-red-100 rounded-xl p-4 mb-3" style="display:none">
       <div class="flex justify-between text-[13px] mb-2">
         <span class="text-navy/50 font-medium">New Investment</span>
@@ -593,7 +569,8 @@ $base_ip_path = trim($ip_port, "/");
 <!-- ── Profile / Transaction History ── -->
 <div id="m-profile" class="modal-bg" onclick="if(event.target===this)closeModal('m-profile')">
   <div class="modal-box modal-box-lg">
-    <div class="flex items-center gap-4 mb-5">
+    <!-- Header -->
+    <div class="flex items-center gap-4 mb-4">
       <div id="pm-av" class="w-[52px] h-[52px] rounded-[14px] flex items-center justify-center text-[22px] font-bold text-white flex-shrink-0"></div>
       <div class="flex-1 min-w-0">
         <div id="pm-name" class="text-[18px] font-bold text-navy truncate"></div>
@@ -603,20 +580,46 @@ $base_ip_path = trim($ip_port, "/");
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A2039" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <!-- Stats row -->
-    <div class="grid grid-cols-2 gap-3 mb-5">
-      <div class="bg-[#F4F4F4] rounded-xl p-4">
-        <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Investment</div>
-        <div id="pm-inv" class="text-[16px] font-bold text-navy"></div>
+    <!-- Tabs -->
+    <div class="flex border-b border-[#f0f2f7] mb-4">
+      <button onclick="switchProfileTab('overview')" id="pt-overview-btn" class="px-4 py-2 text-[13px] font-semibold text-brand border-b-2 border-brand -mb-px cursor-pointer bg-transparent">Overview</button>
+      <button onclick="switchProfileTab('statement')" id="pt-statement-btn" class="px-4 py-2 text-[13px] font-semibold text-navy/45 border-b-2 border-transparent -mb-px cursor-pointer bg-transparent hover:text-navy transition-colors">Statement</button>
+    </div>
+
+    <!-- Overview tab -->
+    <div id="pt-overview">
+      <div class="grid grid-cols-2 gap-3 mb-4">
+        <div class="bg-[#F4F4F4] rounded-xl p-4">
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Investment</div>
+          <div id="pm-inv" class="text-[16px] font-bold text-navy"></div>
+        </div>
+        <div class="bg-[#F4F4F4] rounded-xl p-4">
+          <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Ownership</div>
+          <div id="pm-pct" class="text-[16px] font-bold text-brand"></div>
+        </div>
       </div>
-      <div class="bg-[#F4F4F4] rounded-xl p-4">
-        <div class="text-[11px] font-semibold text-navy/45 mb-1 uppercase tracking-wide">Ownership</div>
-        <div id="pm-pct" class="text-[16px] font-bold text-brand"></div>
+      <div class="text-[13px] font-bold text-navy mb-3">Recent Transactions</div>
+      <div id="pm-hist" class="flex flex-col gap-2 max-h-[260px] overflow-y-auto"></div>
+    </div>
+
+    <!-- Statement tab -->
+    <div id="pt-statement" style="display:none">
+      <div id="pm-stmt-wrap" class="max-h-[400px] overflow-y-auto">
+        <table class="w-full text-[12.5px]">
+          <thead>
+            <tr class="border-b border-[#f0f2f7]">
+              <th class="th-left py-2">Date</th>
+              <th class="th-left py-2">Type</th>
+              <th class="th-left py-2">Note</th>
+              <th class="th-right py-2">Amount (BDT)</th>
+            </tr>
+          </thead>
+          <tbody id="pm-stmt-tbody">
+            <tr><td colspan="4" class="text-center py-6 text-navy/35"><div class="section-loader"><div class="spin"></div></div></td></tr>
+          </tbody>
+        </table>
       </div>
     </div>
-    <!-- Transaction history -->
-    <div class="text-[13.5px] font-bold text-navy mb-3">Transaction History</div>
-    <div id="pm-hist" class="flex flex-col gap-2 max-h-[320px] overflow-y-auto"></div>
   </div>
 </div>
 
@@ -662,6 +665,120 @@ $base_ip_path = trim($ip_port, "/");
   </div>
 </div>
 
+<!-- ── Add Director Wizard ── -->
+<div id="m-add-director" class="modal-bg" onclick="if(event.target===this)closeAddDirectorWizard()">
+  <div class="modal-box modal-box-lg" style="max-width:520px;position:relative">
+    <!-- Close -->
+    <button onclick="closeAddDirectorWizard()" class="w-8 h-8 rounded-lg bg-[#F4F4F4] flex items-center justify-center cursor-pointer border-none hover:bg-[#e8eaf0] transition-colors" style="position:absolute;top:20px;right:20px">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A2039" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <input type="hidden" id="wz-edit-id" value="" />
+
+    <!-- Step indicator -->
+    <div class="flex gap-2 mb-6 mt-1">
+      <div id="wz-ind-1" class="flex items-center gap-1.5 text-[12px] font-semibold text-brand">
+        <div class="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px] font-bold">1</div> Basic Info
+      </div>
+      <div class="flex-1 flex items-center"><div class="h-px bg-[#e8eaf0] w-full"></div></div>
+      <div id="wz-ind-2" class="flex items-center gap-1.5 text-[12px] font-semibold text-navy/40">
+        <div class="w-5 h-5 rounded-full bg-[#e8eaf0] text-navy/40 flex items-center justify-center text-[10px] font-bold" id="wz-num-2">2</div> Address
+      </div>
+      <div class="flex-1 flex items-center"><div class="h-px bg-[#e8eaf0] w-full"></div></div>
+      <div id="wz-ind-3" class="flex items-center gap-1.5 text-[12px] font-semibold text-navy/40">
+        <div class="w-5 h-5 rounded-full bg-[#e8eaf0] text-navy/40 flex items-center justify-center text-[10px] font-bold" id="wz-num-3">3</div> Investment
+      </div>
+    </div>
+
+    <!-- Step 1: Basic Info -->
+    <div id="wz-step-1">
+      <div class="text-[15px] font-bold text-navy mb-4">Basic Information</div>
+      <div class="form-group">
+        <label class="inp-label">Full Name *</label>
+        <input type="text" id="wz-name" class="inp" placeholder="e.g. Arif Rahman" />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Email *</label>
+        <input type="email" id="wz-email" class="inp" placeholder="e.g. arif@example.com" />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Phone *</label>
+        <input type="text" id="wz-phone" class="inp" placeholder="e.g. 01700000000" />
+      </div>
+    </div>
+
+    <!-- Step 2: Address -->
+    <div id="wz-step-2" style="display:none">
+      <div class="text-[15px] font-bold text-navy mb-4">Address <span class="text-[12px] font-normal text-navy/40">(optional)</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="form-group col-span-2">
+          <label class="inp-label">Address Line 1</label>
+          <input type="text" id="wz-addr1" class="inp" placeholder="e.g. House #12, Road #5" />
+        </div>
+        <div class="form-group col-span-2">
+          <label class="inp-label">Address Line 2</label>
+          <input type="text" id="wz-addr2" class="inp" placeholder="e.g. Sector #10" />
+        </div>
+        <div class="form-group">
+          <label class="inp-label">City</label>
+          <input type="text" id="wz-city" class="inp" placeholder="e.g. Dhaka" />
+        </div>
+        <div class="form-group">
+          <label class="inp-label">State / Division</label>
+          <input type="text" id="wz-state" class="inp" placeholder="e.g. Dhaka Division" />
+        </div>
+        <div class="form-group">
+          <label class="inp-label">ZIP Code</label>
+          <input type="text" id="wz-zip" class="inp" placeholder="e.g. 1212" />
+        </div>
+        <div class="form-group">
+          <label class="inp-label">Country</label>
+          <input type="text" id="wz-country" class="inp" placeholder="e.g. Bangladesh" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 3: Investment + Bank + Status -->
+    <div id="wz-step-3" style="display:none">
+      <div class="text-[15px] font-bold text-navy mb-4">Investment &amp; Status</div>
+      <div class="form-group">
+        <label class="inp-label">Initial Investment Amount (BDT) *</label>
+        <input type="number" id="wz-invest" class="inp" placeholder="e.g. 1200000" min="0" oninput="wzInvestPreview()" />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Bank Account <span class="text-red-400">*</span></label>
+        <select id="wz-bank" class="inp">
+          <option value="">— Select Bank Account —</option>
+        </select>
+        <div class="text-[11px] text-navy/40 mt-1">The investment will be deposited into this account.</div>
+      </div>
+      <!-- Ownership preview -->
+      <div id="wz-own-preview" class="bg-brand/8 border border-brand/20 rounded-xl p-3 mb-4" style="display:none">
+        <div class="flex justify-between text-[12.5px]">
+          <span class="text-navy/55 font-medium">Ownership</span>
+          <span id="wz-own-pct" class="font-bold text-brand"></span>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Status</label>
+        <select id="wz-status" class="inp">
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+          <option value="suspended">Suspended</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <div class="flex gap-2 mt-5">
+      <button id="wz-back-btn" onclick="wizardBack()" class="flex-1 bg-transparent text-navy border border-[#d4d7e3] rounded-[10px] font-semibold text-[13px] py-2.5 cursor-pointer hover:border-navy transition-colors" style="display:none">← Back</button>
+      <button id="wz-next-btn" onclick="wizardNext()" class="flex-1 bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors">Next →</button>
+      <button id="wz-save-btn" onclick="saveDirWizard()" class="flex-1 bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors flex items-center justify-center gap-2" style="display:none">
+        <span id="wz-save-lbl">Add Director</span>
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Toast ── -->
 <div id="notif">
   <span id="notif-icon"></span>
@@ -688,21 +805,25 @@ const API = {
     withdraw: '../api/director_transactions/withdraw.php',
   },
   pl: {
-    get:    p => `../api/profit-loss/get.php?period=${p}`,
-    create: '../api/profit-loss/create.php',
+    chart:    (p, pg = 0, sp = null) => `../api/profit-loss/chart-data.php?period=${p}&page=${pg}` + (sp ? `&specific=${encodeURIComponent(sp)}` : ''),
+    snapshot: '../api/profit-loss/get.php',
+    months:   '../api/dividends/pl-months.php',
   },
   div: {
     calculate: '../api/dividends/calculate.php',
     disburse:  '../api/dividends/disburse.php',
     history:   '../api/dividends/history.php',
     details:  id => `../api/dividends/details.php?sys_id=${id}`,
+  },
+  accounts: {
+    transactionable: '../api/accounts/all-trxnable-accounts.php',
   }
 };
 
 // ── State ────────────────────────────────────────────────────────────────────
 const BASE_PRICE = <?php echo (int)$cleanBasePrice; ?>;
 // alert(BASE_PRICE)
-let S = { dirs: [], summary: {}, plChart: null };
+let S = { dirs: [], summary: {}, plChart: null, bankAccounts: [] };
 let modalTarget = null;
 const AV = ['#50BC81','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#14b8a6'];
 
@@ -721,6 +842,30 @@ async function api(url, method='GET', body=null) {
   const json = await res.json();
   if (json.status !== 'success') throw new Error(json.message || 'API error');
   return json.data;
+}
+
+// ── Bank Accounts ─────────────────────────────────────────────────────────────
+async function loadBankAccounts() {
+  try {
+    const res = await fetch(API.accounts.transactionable);
+    const json = await res.json();
+    S.bankAccounts = json.accounts || [];
+  } catch(e) {
+    console.warn('Could not load bank accounts:', e.message);
+    S.bankAccounts = [];
+  }
+}
+
+function populateBankSelect(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  sel.innerHTML = '<option value="">— Select Bank Account —</option>';
+  S.bankAccounts.forEach(acc => {
+    const opt = document.createElement('option');
+    opt.value = acc.sys_id;
+    opt.textContent = acc.acc_name + (acc.account_code ? ' — ' + acc.account_code : '');
+    sel.appendChild(opt);
+  });
 }
 
 // ── Navigation ───────────────────────────────────────────────────────────────
@@ -745,8 +890,8 @@ function nav(page) {
     if (page === 'dashboard')   renderDashboard();
     if (page === 'settings')    renderSettings();
     if (page === 'profiles')    renderProfiles();
-    if (page === 'profitloss')  loadPL('monthly');
-    if (page === 'dividend')    { renderDivTable(); loadDivHistory(); }
+    if (page === 'profitloss')  { plPeriod = 'monthly'; plPage = 0; loadPL(); }
+    if (page === 'dividend')    { loadDivMonths(); loadDivHistory(); populateBankSelect('div-bank'); }
 }
 
 // ── Sidebar (mobile) ─────────────────────────────────────────────────────────
@@ -904,112 +1049,166 @@ async function renderSettings() {
   } catch(e) { toast('Failed to load directors: ' + e.message, 'error'); }
 }
 
-// Add / Edit director
-async function saveDir() {
-  const id      = document.getElementById('edit-id').value;
-  const name    = document.getElementById('f-name').value.trim();
-  const email   = document.getElementById('f-email').value.trim();
-  const phone   = document.getElementById('f-phone').value.trim();
-  const investAmount   = document.getElementById('f-invest-amount').value.trim();
-  const address_01 = document.getElementById('f-address-01').value.trim();
-  const address_02 = document.getElementById('f-address-02').value.trim();
-  const address_city = document.getElementById('f-address-city').value.trim();
-  const address_zip = document.getElementById('f-address-zip').value.trim();
-  const address_state = document.getElementById('f-address-state').value.trim();
-  const address_country = document.getElementById('f-address-country').value.trim();
-  const status  = document.getElementById('f-status').value;
+// ═══════════════════════════════════════════════════
+//  ADD DIRECTOR WIZARD
+// ═══════════════════════════════════════════════════
+let wzStep = 1;
 
-  if (!name)  { toast('Name is required', 'warn'); return; }
-  if (!email) { toast('Email is required', 'warn'); return; }
-  if (!phone) { toast('Phone is required', 'warn'); return; }
-  if (!investAmount) { toast('Invest Amount is required', 'warn'); return; }
+function openAddDirectorWizard(id = null) {
+  wzStep = 1;
+  document.getElementById('wz-edit-id').value = id || '';
 
-  const btn = document.getElementById('save-btn');
-  btn.disabled = true;
-  btn.innerHTML = '<div class="spin"></div>';
+  // Clear all fields
+  ['wz-name','wz-email','wz-phone','wz-addr1','wz-addr2','wz-city','wz-state','wz-zip','wz-country'].forEach(f => {
+    const el = document.getElementById(f); if (el) el.value = '';
+  });
+  document.getElementById('wz-invest').value = '';
+  document.getElementById('wz-status').value = 'active';
+  document.getElementById('wz-own-preview').style.display = 'none';
 
-  try {
-    if (id) {
-      await api(API.directors.update, 'POST', { 
-        id: parseInt(id), 
-        name, 
-        email, 
-        phone, 
-        investAmount, 
-        address_01,
-        address_02,
-        address_city,
-        address_zip,
-        address_state,
-        address_country,
-        status 
-      });
-      toast(`${name} updated!`, 'success');
-    } else {
-      await api(API.directors.create, 'POST', { 
-        name, 
-        email, 
-        phone, 
-        investAmount,
-        address_01,
-        address_02,
-        address_city,
-        address_zip,
-        address_state,
-        address_country,
-        status 
-      });
-      toast(`${name} added!`, 'success');
+  // If editing — pre-fill from S.dirs
+  if (id) {
+    const d = S.dirs.find(d => d.id == id);
+    if (d) {
+      document.getElementById('wz-name').value  = d.name  || '';
+      document.getElementById('wz-email').value = d.email || '';
+      document.getElementById('wz-phone').value = d.phone || '';
+      document.getElementById('wz-status').value = d.status || 'active';
+      // Address — parse from JSON if available
+      try {
+        const addr = typeof d.address === 'string' ? JSON.parse(d.address) : (d.address || {});
+        document.getElementById('wz-addr1').value  = addr.address_line_1 || '';
+        document.getElementById('wz-addr2').value  = addr.address_line_2 || '';
+        document.getElementById('wz-city').value   = addr.city           || '';
+        document.getElementById('wz-state').value  = addr.state          || '';
+        document.getElementById('wz-zip').value    = addr.zip_code       || '';
+        document.getElementById('wz-country').value= addr.country        || '';
+      } catch(e) {}
+      // For edit — no bank required; hide bank field on step 3
+      document.getElementById('wz-save-lbl').textContent = 'Save Changes';
     }
-    // cancelEdit();
-    renderSettings();
-    if (document.getElementById('page-dashboard').classList.contains('active')) renderDashboard();
-  } catch(e) {
-      alert(e.message);
-    toast(e.message, 'error');
-  } finally {
-    btn.disabled = false;
-    const btnText = id ? 'Save Changes' : 'Add Director';
-    btn.innerHTML = `<span id="save-lbl">${btnText}</span>`;
+  } else {
+    document.getElementById('wz-save-lbl').textContent = 'Add Director';
+  }
+
+  populateBankSelect('wz-bank');
+  wzRenderStep();
+  openModal('m-add-director');
+  setTimeout(() => document.getElementById('wz-name').focus(), 200);
+}
+
+function closeAddDirectorWizard() {
+  closeModal('m-add-director');
+  wzStep = 1;
+}
+
+function wzRenderStep() {
+  [1,2,3].forEach(n => {
+    document.getElementById(`wz-step-${n}`).style.display = n === wzStep ? '' : 'none';
+    const ind = document.getElementById(`wz-ind-${n}`);
+    const num = document.getElementById(`wz-num-${n}`);
+    if (n < wzStep) {
+      ind.className = 'flex items-center gap-1.5 text-[12px] font-semibold text-brand';
+      if (num) { num.className = 'w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px] font-bold'; num.textContent = '✓'; }
+    } else if (n === wzStep) {
+      ind.className = 'flex items-center gap-1.5 text-[12px] font-semibold text-brand';
+      if (num) { num.className = 'w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center text-[10px] font-bold'; num.textContent = n; }
+    } else {
+      ind.className = 'flex items-center gap-1.5 text-[12px] font-semibold text-navy/40';
+      if (num) { num.className = 'w-5 h-5 rounded-full bg-[#e8eaf0] text-navy/40 flex items-center justify-center text-[10px] font-bold'; num.textContent = n; }
+    }
+  });
+  document.getElementById('wz-back-btn').style.display = wzStep > 1 ? '' : 'none';
+  document.getElementById('wz-next-btn').style.display = wzStep < 3 ? '' : 'none';
+  document.getElementById('wz-save-btn').style.display = wzStep === 3 ? '' : 'none';
+
+  // On edit, hide bank account field (bank already set at creation)
+  const isEdit = !!document.getElementById('wz-edit-id').value;
+  if (wzStep === 3) {
+    const bankGroup = document.getElementById('wz-bank').closest('.form-group');
+    if (bankGroup) bankGroup.style.display = isEdit ? 'none' : '';
   }
 }
 
-function editDir(id) {
-  const d = S.dirs.find(d => d.id == id);
-  if (!id) return;
-  document.getElementById('edit-id').value     = d.id;
-  document.getElementById('f-name').value      = d.name;
-  document.getElementById('f-email').value     = d.email;
-  document.getElementById('f-phone').value     = d.phone;
-  document.getElementById('f-address').value   = d.address || '';
-  document.getElementById('f-status').value    = d.status;
-  document.getElementById('form-title').textContent = 'Edit Director';
-  document.getElementById('save-lbl').textContent   = 'Save Changes';
-  document.getElementById('cancel-btn').style.display = 'block';
-
-  // Show ownership preview
-  const ownPreview = document.getElementById('form-own-preview');
-  ownPreview.style.display = 'block';
-  document.getElementById('form-own-inv').textContent = fmt(d.total_investment);
-  document.getElementById('form-own-pct').textContent = pct(d.ownership_percent);
-  document.getElementById('form-own-bar').style.width = Math.min((d.ownership_percent / 100) * 100, 100) + '%';
-
-  document.getElementById('f-name').focus();
-  window.scrollTo({ top: 0, behavior:'smooth' });
+function wizardNext() {
+  if (wzStep === 1) {
+    const name  = document.getElementById('wz-name').value.trim();
+    const email = document.getElementById('wz-email').value.trim();
+    const phone = document.getElementById('wz-phone').value.trim();
+    if (!name)  { toast('Name is required', 'warn'); return; }
+    if (!email) { toast('Email is required', 'warn'); return; }
+    if (!phone) { toast('Phone is required', 'warn'); return; }
+  }
+  if (wzStep < 3) { wzStep++; wzRenderStep(); }
 }
 
-function cancelEdit() {
-  document.getElementById('edit-id').value  = '';
-  document.getElementById('f-name').value   = '';
-  document.getElementById('f-email').value  = '';
-  document.getElementById('f-phone').value  = '';
-  document.getElementById('f-address').value= '';
-  document.getElementById('f-status').value = 'active';
-  document.getElementById('form-title').textContent = 'Add Director';
-  document.getElementById('save-lbl').textContent   = 'Add Director';
-  document.getElementById('cancel-btn').style.display = 'none';
-  document.getElementById('form-own-preview').style.display = 'none';
+function wizardBack() {
+  if (wzStep > 1) { wzStep--; wzRenderStep(); }
 }
+
+function wzInvestPreview() {
+  const inv  = parseFloat(document.getElementById('wz-invest').value) || 0;
+  const prev = document.getElementById('wz-own-preview');
+  if (inv > 0) {
+    document.getElementById('wz-own-pct').textContent = pct(own(inv));
+    prev.style.display = '';
+  } else {
+    prev.style.display = 'none';
+  }
+}
+
+async function saveDirWizard() {
+  const editId     = document.getElementById('wz-edit-id').value;
+  const name       = document.getElementById('wz-name').value.trim();
+  const email      = document.getElementById('wz-email').value.trim();
+  const phone      = document.getElementById('wz-phone').value.trim();
+  const investAmount = document.getElementById('wz-invest').value.trim();
+  const bankId     = document.getElementById('wz-bank').value;
+  const address_01 = document.getElementById('wz-addr1').value.trim();
+  const address_02 = document.getElementById('wz-addr2').value.trim();
+  const address_city    = document.getElementById('wz-city').value.trim();
+  const address_state   = document.getElementById('wz-state').value.trim();
+  const address_zip     = document.getElementById('wz-zip').value.trim();
+  const address_country = document.getElementById('wz-country').value.trim();
+  const status          = document.getElementById('wz-status').value;
+
+  if (!editId && !investAmount) { toast('Investment amount is required', 'warn'); return; }
+  if (!editId && !bankId)       { toast('Please select a bank account', 'warn'); return; }
+
+  const btn = document.getElementById('wz-save-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spin w-4 h-4 border-2 border-white/40 border-t-white rounded-full"></div>';
+
+  try {
+    if (editId) {
+      await api(API.directors.update, 'POST', {
+        id: parseInt(editId), name, email, phone,
+        investAmount: investAmount || undefined,
+        address_01, address_02, address_city, address_zip, address_state, address_country, status
+      });
+      toast(`${name} updated!`, 'success');
+    } else {
+      await api(API.directors.create, 'POST', {
+        name, email, phone, investAmount, bank_account_id: bankId,
+        address_01, address_02, address_city, address_zip, address_state, address_country, status
+      });
+      toast(`${name} added!`, 'success');
+    }
+    closeAddDirectorWizard();
+    renderSettings();
+    if (document.getElementById('page-dashboard').classList.contains('active')) renderDashboard();
+  } catch(e) {
+    toast(e.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<span id="wz-save-lbl">${editId ? 'Save Changes' : 'Add Director'}</span>`;
+  }
+}
+
+// Keep editDir as alias for wizard
+function editDir(id) { openAddDirectorWizard(id); }
+function cancelEdit() { closeAddDirectorWizard(); }
+function saveDir()    { saveDirWizard(); }
 
 // ═══════════════════════════════════════════════════
 //  PROFILES
@@ -1067,37 +1266,81 @@ async function renderProfiles() {
 }
 
 // ── Profile modal ─────────────────────────────────────────────────────────────
+function switchProfileTab(tab) {
+  document.getElementById('pt-overview').style.display   = tab === 'overview'  ? '' : 'none';
+  document.getElementById('pt-statement').style.display  = tab === 'statement' ? '' : 'none';
+  const ob = document.getElementById('pt-overview-btn');
+  const sb = document.getElementById('pt-statement-btn');
+  ob.className = tab === 'overview'
+    ? 'px-4 py-2 text-[13px] font-semibold text-brand border-b-2 border-brand -mb-px cursor-pointer bg-transparent'
+    : 'px-4 py-2 text-[13px] font-semibold text-navy/45 border-b-2 border-transparent -mb-px cursor-pointer bg-transparent hover:text-navy transition-colors';
+  sb.className = tab === 'statement'
+    ? 'px-4 py-2 text-[13px] font-semibold text-brand border-b-2 border-brand -mb-px cursor-pointer bg-transparent'
+    : 'px-4 py-2 text-[13px] font-semibold text-navy/45 border-b-2 border-transparent -mb-px cursor-pointer bg-transparent hover:text-navy transition-colors';
+}
+
 async function openProfile(sys_id) {
   const d = S.dirs.find(d => d.sys_id == sys_id);
   const i = S.dirs.indexOf(d);
-  document.getElementById('pm-av').textContent   = avLtr(d.name);
+  document.getElementById('pm-av').textContent      = avLtr(d.name);
   document.getElementById('pm-av').style.background = avCol(i);
-  document.getElementById('pm-name').textContent = d.name;
-  document.getElementById('pm-own').textContent  = `${pct(d.ownership_percent)} ownership · ${d.email}`;
-  document.getElementById('pm-inv').textContent  = fmt(d.total_investment);
-  document.getElementById('pm-pct').textContent  = pct(d.ownership_percent);
-  document.getElementById('pm-hist').innerHTML   = '<div class="section-loader"><div class="spin"></div></div>';
+  document.getElementById('pm-name').textContent    = d.name;
+  document.getElementById('pm-own').textContent     = `${pct(d.ownership_percent)} ownership · ${d.email}`;
+  document.getElementById('pm-inv').textContent     = fmt(d.total_investment);
+  document.getElementById('pm-pct').textContent     = pct(d.ownership_percent);
+  document.getElementById('pm-hist').innerHTML      = '<div class="section-loader"><div class="spin"></div></div>';
+  document.getElementById('pm-stmt-tbody').innerHTML = '<tr><td colspan="4" class="text-center py-6 text-navy/35"><div class="section-loader"><div class="spin"></div></div></td></tr>';
+
+  // Reset to overview tab
+  switchProfileTab('overview');
   openModal('m-profile');
 
   try {
     const txs = await api(API.tx.get(sys_id));
+
+    // ── Overview: recent transactions ───────────────────────────
     if (!txs.length) {
       document.getElementById('pm-hist').innerHTML = '<div class="text-center py-6 text-navy/35 text-sm">No transactions yet.</div>';
-      return;
+    } else {
+      const TX_COLOR = { invest:'#50BC81', withdraw:'#ef4444', dividend:'#2d7dd2' };
+      const TX_ICON  = { invest:'↑', withdraw:'↓', dividend:'$' };
+      document.getElementById('pm-hist').innerHTML = txs.slice(0,6).map(tx => {
+        const col  = TX_COLOR[tx.type] || '#888';
+        const icon = TX_ICON[tx.type]  || '·';
+        const sign = tx.type === 'invest' ? '+' : (tx.type === 'withdraw' ? '-' : '');
+        return `<div class="flex items-center gap-3 bg-[#F4F4F4] rounded-[10px] px-3 py-2.5">
+          <div class="w-7 h-7 rounded-lg flex items-center justify-center text-[12px] font-bold bg-white border border-[#e8eaf0] flex-shrink-0" style="color:${col}">${icon}</div>
+          <div class="flex-1 min-w-0">
+            <div class="text-[12.5px] font-semibold text-navy">${tx.note || tx.type}</div>
+            <div class="text-[11px] text-navy/40">${dateStr(tx.created_at)}</div>
+          </div>
+          <div class="text-[12.5px] font-bold flex-shrink-0" style="color:${col}">${sign}${fmt(tx.amount)}</div>
+        </div>`;
+      }).join('');
     }
-    document.getElementById('pm-hist').innerHTML = txs.map(tx => {
-      const isInv = tx.type === 'invest';
-      const col   = isInv ? '#50BC81' : '#ef4444';
-      return `<div class="flex items-center gap-3 bg-[#F4F4F4] rounded-[10px] px-3 py-2.5">
-        <div class="w-7 h-7 rounded-lg flex items-center justify-center text-[12px] font-bold bg-white border border-[#e8eaf0] flex-shrink-0" style="color:${col}">${isInv?'↑':'↓'}</div>
-        <div class="flex-1 min-w-0">
-          <div class="text-[12.5px] font-semibold text-navy">${tx.note || tx.type}</div>
-          <div class="text-[11px] text-navy/40">${dateStr(tx.created_at)}</div>
-        </div>
-        <div class="text-[12.5px] font-bold flex-shrink-0" style="color:${col}">${isInv?'+':'-'}${fmt(tx.amount)}</div>
-      </div>`;
-    }).join('');
-  } catch(e) { document.getElementById('pm-hist').innerHTML = '<div class="text-center py-4 text-red-400 text-sm">Failed to load transactions.</div>'; }
+
+    // ── Statement: full ledger table ────────────────────────────
+    if (!txs.length) {
+      document.getElementById('pm-stmt-tbody').innerHTML = '<tr><td colspan="4" class="text-center py-8 text-navy/35 text-sm">No transactions yet.</td></tr>';
+    } else {
+      const TX_LABEL = { invest:'Investment', withdraw:'Withdrawal', dividend:'Dividend' };
+      const TX_COLOR = { invest:'#50BC81', withdraw:'#ef4444', dividend:'#2d7dd2' };
+      document.getElementById('pm-stmt-tbody').innerHTML = txs.map(tx => {
+        const col   = TX_COLOR[tx.type] || '#888';
+        const label = TX_LABEL[tx.type] || tx.type;
+        const sign  = tx.type === 'invest' ? '+' : '-';
+        return `<tr class="border-b border-[#f7f8fb] hover:bg-[#fafbfd]">
+          <td class="py-2.5 text-[12px] text-navy/55">${dateStr(tx.created_at)}</td>
+          <td class="py-2.5"><span class="inline-block px-2 py-0.5 rounded text-[11px] font-semibold" style="color:${col};background:${col}18">${label}</span></td>
+          <td class="py-2.5 text-[12px] text-navy/70 max-w-[160px] truncate">${tx.note || '—'}</td>
+          <td class="py-2.5 text-right text-[12.5px] font-bold" style="color:${col}">${sign} ${fmt(tx.amount)}</td>
+        </tr>`;
+      }).join('');
+    }
+  } catch(e) {
+    document.getElementById('pm-hist').innerHTML = '<div class="text-center py-4 text-red-400 text-sm">Failed to load.</div>';
+    document.getElementById('pm-stmt-tbody').innerHTML = '<tr><td colspan="4" class="text-center py-4 text-red-400 text-sm">Failed to load.</td></tr>';
+  }
 }
 
 // ═══════════════════════════════════════════════════
@@ -1112,6 +1355,7 @@ function openInvest(id) {
   document.getElementById('mi-amt').value  = '';
   document.getElementById('mi-note').value = 'Investment';
   document.getElementById('mi-prev').style.display = 'none';
+  populateBankSelect('mi-bank');
   openModal('m-invest');
   setTimeout(() => document.getElementById('mi-amt').focus(), 200);
 }
@@ -1128,13 +1372,15 @@ function prevInvest() {
 }
 
 async function confirmInvest() {
-  const add  = parseFloat(document.getElementById('mi-amt').value) || 0;
-  const note = document.getElementById('mi-note').value.trim() || 'Investment';
-  if (add <= 0) { toast('Enter a valid amount', 'warn'); return; }
+  const add    = parseFloat(document.getElementById('mi-amt').value) || 0;
+  const note   = document.getElementById('mi-note').value.trim() || 'Investment';
+  const bankId = document.getElementById('mi-bank').value;
+  if (add <= 0)   { toast('Enter a valid amount', 'warn'); return; }
+  if (!bankId)    { toast('Please select a bank account', 'warn'); return; }
   try {
-    const res = await api(API.tx.invest, 'POST', { director_id: modalTarget, amount: add, note });
+    const res = await api(API.tx.invest, 'POST', { director_id: modalTarget, amount: add, note, bank_account_id: bankId });
     // Update local state
-    const d = S.dirs.find(d => d.id == modalTarget);
+    const d = S.dirs.find(d => d.sys_id == modalTarget);
     if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
     toast(`${fmt(add)} invested for ${d?.name}`, 'success');
     closeModal('m-invest');
@@ -1152,6 +1398,7 @@ function openWithdraw(id) {
   document.getElementById('mw-note').value = 'Withdrawal';
   document.getElementById('mw-prev').style.display = 'none';
   document.getElementById('mw-err').style.display  = 'none';
+  populateBankSelect('mw-bank');
   openModal('m-withdraw');
   setTimeout(() => document.getElementById('mw-amt').focus(), 200);
 }
@@ -1171,14 +1418,15 @@ function prevWithdraw() {
 }
 
 async function confirmWithdraw() {
-  const amt  = parseFloat(document.getElementById('mw-amt').value) || 0;
-  const note = document.getElementById('mw-note').value.trim() || 'Withdrawal';
+  const amt    = parseFloat(document.getElementById('mw-amt').value) || 0;
+  const note   = document.getElementById('mw-note').value.trim() || 'Withdrawal';
+  const bankId = document.getElementById('mw-bank').value;
   if (amt <= 0) { toast('Enter a valid amount', 'warn'); return; }
+  if (!bankId)  { toast('Please select a bank account', 'warn'); return; }
   const d = S.dirs.find(d => d.sys_id == modalTarget);
-  console.log(d);
   if (amt > (d?.total_investment || 0)) { toast('Exceeds current investment', 'warn'); return; }
   try {
-    const res = await api(API.tx.withdraw, 'POST', { director_id: modalTarget, amount: amt, note });
+    const res = await api(API.tx.withdraw, 'POST', { director_id: modalTarget, amount: amt, note, bank_account_id: bankId });
     if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
     toast(`${fmt(amt)} withdrawn from ${d?.name}`, 'success');
     closeModal('m-withdraw');
@@ -1216,112 +1464,292 @@ function refreshCurrentPage() {
 //  PROFIT / LOSS
 // ═══════════════════════════════════════════════════
 let plChartInst = null;
+let plPage      = 0;
+let plPeriod    = 'monthly';
+let plMaxPages  = 5;
 
-async function loadPL(period = 'monthly') {
-  // Period button active state
+const PL_PERIOD_LABELS = {
+  daily:'Daily', weekly:'Weekly', monthly:'Monthly',
+  quarterly:'Quarterly', half_yearly:'Half-Yearly', yearly:'Yearly'
+};
+
+// Switch period tab — resets page to 0
+function switchPLPeriod(period) {
+  plPeriod = period;
+  plPage   = 0;
+  loadPL();
+}
+
+// Navigate prev (older) or next (newer) block
+// dir = 1 → prev (older, higher page index)
+// dir = -1 → next (newer, lower page index)
+function navPL(dir) {
+  const newPage = plPage + dir;
+  if (newPage < 0 || newPage >= plMaxPages) return;
+  plPage = newPage;
+  loadPL();
+}
+
+// Jump to a specific period key via the dropdown
+function setPLSpecific(val) {
+  if (!val) return;
+  plPage = 0; // server will resolve the right page
+  loadPL(val);
+}
+
+// Build "Jump to" dropdown options for the current period
+function buildSpecificSelector() {
+  const sel = document.getElementById('pl-specific-sel');
+  const periodsWithJump = ['monthly','quarterly','half_yearly','yearly'];
+  if (!periodsWithJump.includes(plPeriod)) { sel.classList.add('hidden'); return; }
+
+  sel.classList.remove('hidden');
+  const now = new Date();
+  const nowY = now.getFullYear();
+  const nowM = now.getMonth() + 1;
+
+  let opts = '<option value="">Jump to…</option>';
+
+  if (plPeriod === 'monthly') {
+    for (let i = 0; i < 36; i++) {
+      let m = nowM - i, y = nowY;
+      while (m <= 0) { m += 12; y--; }
+      const val   = `${y}-${String(m).padStart(2,'0')}`;
+      const label = new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
+      opts += `<option value="${val}">${label}</option>`;
+    }
+  } else if (plPeriod === 'quarterly') {
+    let q = Math.ceil(nowM / 3), y = nowY;
+    for (let i = 0; i < 20; i++) {
+      opts += `<option value="${y}-Q${q}">${y} Q${q}</option>`;
+      q--; if (q <= 0) { q = 4; y--; }
+    }
+  } else if (plPeriod === 'half_yearly') {
+    let h = nowM <= 6 ? 1 : 2, y = nowY;
+    const hLabel = n => n === 1 ? 'Jan–Jun' : 'Jul–Dec';
+    for (let i = 0; i < 12; i++) {
+      opts += `<option value="${y}-H${h}">${y} H${h} (${hLabel(h)})</option>`;
+      h--; if (h <= 0) { h = 2; y--; }
+    }
+  } else if (plPeriod === 'yearly') {
+    for (let y = nowY; y >= nowY - 15; y--) {
+      opts += `<option value="${y}">${y}</option>`;
+    }
+  }
+
+  sel.innerHTML = opts;
+}
+
+async function loadPL(specific = null) {
+  // Update active period button
   document.querySelectorAll('.pl-period-btn').forEach(b => {
-    const active = b.dataset.period === period;
+    const active = b.dataset.period === plPeriod;
     b.classList.toggle('border-brand', active);
-    b.classList.toggle('text-brand', active);
+    b.classList.toggle('text-brand',   active);
     b.classList.toggle('text-navy/55', !active);
   });
-  document.getElementById('pl-chart-label').textContent = `${period.charAt(0).toUpperCase()+period.slice(1)} Overview`;
+  document.getElementById('pl-chart-label').textContent = (PL_PERIOD_LABELS[plPeriod] || plPeriod) + ' Overview';
+
+  // Build/update jump-to selector
+  buildSpecificSelector();
+
+  // Disable nav while loading
+  document.getElementById('pl-prev-btn').disabled = true;
+  document.getElementById('pl-next-btn').disabled = true;
+  document.getElementById('pl-range-label').textContent = 'Loading…';
 
   try {
-    const data = await api(API.pl.get(period));
-    const { grouped, records } = data;
+    const data = await api(API.pl.chart(plPeriod, plPage, specific));
+    const { grouped, summary, recent, range_label, page: serverPage, max_pages, can_prev, can_next } = data;
 
-    // KPIs
-    const totP = records.filter(r=>r.type==='profit').reduce((a,r)=>a+r.amount,0);
-    const totL = records.filter(r=>r.type==='loss').reduce((a,r)=>a+r.amount,0);
-    document.getElementById('pl-tp').textContent  = fmt(totP);
-    document.getElementById('pl-tl').textContent  = fmt(totL);
-    document.getElementById('pl-net').textContent = fmt(totP - totL);
-    document.getElementById('pl-cnt').textContent = records.length;
+    // Server may have adjusted page (for specific jump)
+    plPage     = serverPage;
+    plMaxPages = max_pages;
 
-    // Chart
-    const labels  = grouped.map(r => r.period_key);
-    const profits = grouped.map(r => r.total_profit);
-    const losses  = grouped.map(r => r.total_loss);
+    // Navigation buttons
+    document.getElementById('pl-prev-btn').disabled = !can_prev;
+    document.getElementById('pl-next-btn').disabled = !can_next;
+    document.getElementById('pl-range-label').textContent = range_label;
+
+    // KPIs (period totals)
+    document.getElementById('pl-rev').textContent = fmt(summary.total_revenue);
+    document.getElementById('pl-tl').textContent  = fmt(summary.total_cogs + summary.total_opex);
+    const netEl = document.getElementById('pl-net');
+    netEl.textContent = fmt(summary.period_net);
+    netEl.className   = 'text-xl font-bold ' + (summary.period_net >= 0 ? 'text-[#16a34a]' : 'text-red-500');
+    document.getElementById('pl-cnt').textContent = summary.active_days;
+
+    // Chart labels — format nicely for display
+    const fmtLabel = (key, period) => {
+      if (period === 'daily')   return key.slice(5);            // MM-DD
+      if (period === 'weekly')  return 'W/e ' + key.slice(5);  // W/e MM-DD
+      if (period === 'monthly') {
+        const [y, m] = key.split('-');
+        return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'short' }) + ' ' + y.slice(2);
+      }
+      return key; // quarterly / half_yearly / yearly already readable
+    };
+
+    const chartLabels = grouped.map(r => fmtLabel(r.period_key, plPeriod));
+    const revenues    = grouped.map(r => r.revenue);
+    const costs       = grouped.map(r => r.cogs + r.opex);
+    const nets        = grouped.map(r => r.net);
 
     if (plChartInst) plChartInst.destroy();
     const ctx = document.getElementById('plChart').getContext('2d');
     plChartInst = new Chart(ctx, {
       type: 'bar',
       data: {
-        labels,
+        labels: chartLabels,
         datasets: [
-          { label:'Profit', data:profits, backgroundColor:'rgba(80,188,129,0.75)', borderRadius:6 },
-          { label:'Loss',   data:losses,  backgroundColor:'rgba(239,68,68,0.65)',  borderRadius:6 }
+          { label: 'Revenue', data: revenues, backgroundColor: 'rgba(80,188,129,0.75)', borderRadius: 5 },
+          { label: 'Cost',    data: costs,    backgroundColor: 'rgba(239,68,68,0.60)',  borderRadius: 5 },
+          { label: 'Net P&L', data: nets, type: 'line', borderColor: '#1A2039',
+            backgroundColor: 'rgba(26,32,57,0.08)', pointBackgroundColor: '#1A2039',
+            borderWidth: 2, pointRadius: 3, fill: true, tension: 0.3, yAxisID: 'y' }
         ]
       },
       options: {
-        responsive:true, maintainAspectRatio:true,
-        plugins:{ legend:{ position:'top', labels:{ font:{ family:'Poppins', size:12 } } } },
-        scales:{
-          x:{ grid:{ display:false }, ticks:{ font:{ family:'Poppins', size:11 } } },
-          y:{ grid:{ color:'#f0f2f7' }, ticks:{ font:{ family:'Poppins', size:11 }, callback: v => 'BDT ' + v.toLocaleString() } }
+        responsive: true, maintainAspectRatio: true,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'top', labels: { font: { family: 'Poppins', size: 12 } } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { font: { family: 'Poppins', size: 11 } } },
+          y: { grid: { color: '#f0f2f7' }, ticks: { font: { family: 'Poppins', size: 11 },
+            callback: v => 'BDT ' + v.toLocaleString() } }
         }
       }
     });
 
     // Records table
-    const tbody = document.getElementById('pl-tbody');
-    if (!records.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-navy/35 text-sm">No records yet.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = records.map(r => `
-      <tr>
-        <td>${dateStr(r.date)}</td>
-        <td class="right font-semibold">${fmt(r.amount)}</td>
-        <td class="center"><span class="badge-${r.type}">${r.type}</span></td>
-        <td class="text-navy/55">${r.note || '—'}</td>
-      </tr>
-    `).join('');
-  } catch(e) { toast('Failed to load P&L data: ' + e.message, 'error'); }
+    renderPLTable(recent);
+
+  } catch(e) {
+    document.getElementById('pl-prev-btn').disabled = false;
+    document.getElementById('pl-next-btn').disabled = false;
+    toast('Failed to load P&L data: ' + e.message, 'error');
+  }
 }
 
-async function savePL() {
-  const type   = document.getElementById('pl-type').value;
-  const amount = parseFloat(document.getElementById('pl-amount').value) || 0;
-  const date   = document.getElementById('pl-date').value;
-  const note   = document.getElementById('pl-note').value.trim();
+function renderPLTable(recent) {
+  const tbody = document.getElementById('pl-tbody');
+  if (!recent.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-8 text-navy/35 text-sm">No P&L entries in this period.</td></tr>';
+    return;
+  }
+  const headBadge = h => {
+    const map = { sales: 'bg-green-100 text-green-700', purchase: 'bg-orange-100 text-orange-700',
+                  expense: 'bg-red-100 text-red-700', payroll_expense: 'bg-purple-100 text-purple-700' };
+    return `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${map[h]||'bg-gray-100 text-gray-600'}">${h}</span>`;
+  };
+  tbody.innerHTML = recent.map(r => `
+    <tr>
+      <td>${dateStr(r.date)}</td>
+      <td class="right font-semibold">${fmt(r.amount)}</td>
+      <td class="center">${headBadge(r.account_head)}</td>
+      <td class="center"><span class="badge-${r.type==='credit'?'profit':'loss'}">${r.type}</span></td>
+      <td class="text-navy/55">${r.note || '—'}</td>
+    </tr>
+  `).join('');
+}
 
-  if (amount <= 0) { toast('Enter a valid amount', 'warn'); return; }
-  if (!date)       { toast('Select a date', 'warn'); return; }
+// savePL removed — manual entry no longer supported.
+// profit_loss table is an untouchable official monthly snapshot (cron-only).
 
+async function _legacy_savePL() {
+  // kept as dead code for reference
   try {
     await api(API.pl.create, 'POST', { type, amount, date, note });
     toast(`${type} of ${fmt(amount)} recorded!`, 'success');
     document.getElementById('pl-amount').value = '';
     document.getElementById('pl-note').value   = '';
-    const period = document.querySelector('.pl-period-btn.border-brand')?.dataset.period || 'monthly';
-    loadPL(period);
+    loadPL();
   } catch(e) { toast(e.message, 'error'); }
 }
 
 // ═══════════════════════════════════════════════════
 //  DIVIDEND
 // ═══════════════════════════════════════════════════
-async function calcDiv() {
-  const profit = parseFloat(document.getElementById('div-profit').value) || 0;
+// ── Dividend: P&L month selector ─────────────────────────────────────────────
+let divMonths = [];   // all loaded months from profit_loss
+
+async function loadDivMonths() {
+  const grid = document.getElementById('div-months-grid');
+  grid.innerHTML = `<div class="col-span-3 flex items-center gap-2 py-4 text-navy/35 text-sm">
+    <div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full" style="animation:spin .7s linear infinite"></div> Loading months…
+  </div>`;
+  try {
+    const res = await fetch(API.pl.months);
+    const json = await res.json();
+    divMonths = (json.data || []);
+  } catch(e) {
+    divMonths = [];
+  }
+  renderDivMonthGrid();
+}
+
+function renderDivMonthGrid() {
+  const grid = document.getElementById('div-months-grid');
+  if (!divMonths.length) {
+    grid.innerHTML = `<div class="col-span-3 text-center py-6 text-navy/35 text-sm">No P&amp;L records found. Profit/Loss data is generated automatically each month.</div>`;
+    return;
+  }
+  grid.innerHTML = divMonths.map(m => {
+    const isPositive = m.net_profit > 0;
+    const col = isPositive ? '#50BC81' : '#ef4444';
+    return `<label class="div-month-label flex items-center gap-3 border border-[#e8eaf0] rounded-xl px-3 py-3 cursor-pointer transition-all" style="hover-border-color:#50BC81">
+      <input type="checkbox" class="div-month-chk w-4 h-4 cursor-pointer" style="accent-color:#50BC81" value="${m.net_profit}" data-key="${m.period_key}" onchange="onDivMonthChange(this)" />
+      <div class="flex-1 min-w-0">
+        <div class="text-[12.5px] font-semibold text-navy">${m.period_label}</div>
+        <div class="text-[11px] font-bold mt-0.5" style="color:${col}">${isPositive ? '+' : ''}${fmt(m.net_profit)}</div>
+      </div>
+    </label>`;
+  }).join('');
+}
+
+async function onDivMonthChange(el) {
+  // Visual highlight on the label
+  if (el) {
+    const lbl = el.closest('.div-month-label');
+    if (lbl) {
+      lbl.style.borderColor = el.checked ? '#50BC81' : '#e8eaf0';
+      lbl.style.background  = el.checked ? 'rgba(80,188,129,0.07)' : '';
+    }
+  }
+  const checked = [...document.querySelectorAll('.div-month-chk:checked')];
+  const totalProfit = checked.reduce((s, el) => s + parseFloat(el.value), 0);
+  const selKeys = checked.map(el => el.dataset.key);
+
+  // Update badge
+  const badge = document.getElementById('div-sel-badge');
+  if (checked.length) {
+    badge.textContent = `${checked.length} month${checked.length > 1 ? 's' : ''} selected`;
+    badge.style.display = 'inline-block';
+  } else {
+    badge.style.display = 'none';
+  }
+
+  // Update totals row
+  const totRow = document.getElementById('div-totals-row');
+  document.getElementById('div-sel-total').textContent = fmt(totalProfit);
+  totRow.style.display = totalProfit > 0 ? 'flex' : 'none';
+
+  // Update breakdown table
   const empty  = document.getElementById('div-empty');
   const tbody  = document.getElementById('div-tbody');
-  const badge  = document.getElementById('div-totbadge');
+  const totbadge = document.getElementById('div-totbadge');
 
-  if (profit <= 0) {
+  if (totalProfit <= 0) {
     tbody.innerHTML = '';
     empty.style.display = 'flex';
-    badge.textContent   = '';
+    totbadge.textContent = '';
     return;
   }
 
   try {
-    const data = await api(API.div.calculate, 'POST', { total_profit: profit });
-    // console.log(data);
+    const data = await api(API.div.calculate, 'POST', { total_profit: totalProfit });
     empty.style.display = 'none';
-    badge.textContent = `Total: ${fmt(data.total_dividend)}`;
+    totbadge.textContent = `Total: ${fmt(data.total_dividend)}`;
     tbody.innerHTML = data.breakdown.map(b => `
       <tr>
         <td class="font-semibold">${b.director_name}</td>
@@ -1333,25 +1761,37 @@ async function calcDiv() {
   } catch(e) { toast(e.message, 'error'); }
 }
 
-async function renderDivTable() {
-  // Re-render with current input value
-  const profit = parseFloat(document.getElementById('div-profit').value) || 0;
-  if (profit > 0) calcDiv();
-}
-
 async function disburseDiv() {
-  const profit = parseFloat(document.getElementById('div-profit').value) || 0;
+  const checked = [...document.querySelectorAll('.div-month-chk:checked')];
+  const totalProfit = checked.reduce((s, el) => s + parseFloat(el.value), 0);
+  const selKeys = checked.map(el => el.dataset.key);
   const note   = document.getElementById('div-note').value.trim();
-  if (profit <= 0) { toast('Enter a profit amount first', 'warn'); return; }
+  const bankId = document.getElementById('div-bank').value;
+
+  if (totalProfit <= 0) { toast('Select at least one profitable month', 'warn'); return; }
+  if (!bankId)          { toast('Please select a bank account', 'warn'); return; }
 
   try {
-    const data = await api(API.div.disburse, 'POST', { total_profit: profit, note });
-    toast(`Dividend disbursed! Total: ${fmt(data.breakdown.reduce((a,b)=>a+b.dividend_amount,0))}`, 'success');
-    document.getElementById('div-profit').value = '';
-    document.getElementById('div-note').value   = '';
+    const data = await api(API.div.disburse, 'POST', {
+      total_profit: totalProfit,
+      selected_months: selKeys,
+      note,
+      bank_account_id: bankId
+    });
+    const total = data.breakdown.reduce((a,b)=>a+b.dividend_amount, 0);
+    toast(`Dividend disbursed! Total: ${fmt(total)}`, 'success');
+    // Reset
+    document.querySelectorAll('.div-month-chk').forEach(el => {
+      el.checked = false;
+      const lbl = el.closest('.div-month-label');
+      if (lbl) { lbl.style.borderColor = '#e8eaf0'; lbl.style.background = ''; }
+    });
+    document.getElementById('div-note').value = '';
     document.getElementById('div-tbody').innerHTML = '';
     document.getElementById('div-empty').style.display = 'flex';
     document.getElementById('div-totbadge').textContent = '';
+    document.getElementById('div-sel-badge').style.display = 'none';
+    document.getElementById('div-totals-row').style.display = 'none';
     loadDivHistory();
   } catch(e) { toast(e.message, 'error'); }
 }
@@ -1432,15 +1872,12 @@ async function showDetails(sys_id, meta = {}) {
 }
 // ═══════════════════════════════════════════════════
 //  INIT
-// ═══════════════════════════════════════════════════
-// Set today's date as default for P&L form
-document.getElementById('pl-date').value = new Date().toISOString().split('T')[0];
-
 // Mobile burger button
 if (window.innerWidth <= 768) document.getElementById('burger').style.display = 'block';
 
 // Boot dashboard
 renderDashboard();
+loadBankAccounts();
 </script>
 </body>
 </html>

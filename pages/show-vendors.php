@@ -6,9 +6,11 @@ if (empty($ip_port)) {
 }
 
 $vendorId = $_GET['vendor_id'] ?? $_GET['id'] ?? NULL;
+$tabFromUrl = $_GET['tab'] ?? $_GET['tab'] ?? null;
 
 $getVendorFinEntriesApi = $ip_port . "api/financial_entries/fin-entries.php?id=$vendorId";
 $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
+$getVendorReferenceApi = $ip_port . "api/vendors/get-vendor-reference.php?vid=$vendorId";
 
 ?>
 
@@ -84,6 +86,7 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
     <script>
         const IP_PATH = `<?php echo $ip_port; ?>`;
         const GET_VENDOR_INFO_API = "<?php echo $getVendor; ?>";
+        const GET_VENDOR_REFERENCE_API = "<?php echo $getVendorReferenceApi; ?>";
 
         let vendorName = '';
         
@@ -138,13 +141,13 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
                 <!-- Tabs Navigation -->
                 <div class="border-b border-gray-200 mb-6">
                     <div class="flex space-x-1 overflow-x-auto custom-scrollbar">
-                        <button class="tab-button flex items-center active" data-tab="documents">
-                            <i class="fas fa-folder mr-2"></i>
-                            Documents
-                        </button>
-                        <button class="tab-button flex items-center" data-tab="information">
+                        <button class="tab-button flex items-center active" data-tab="information">
                             <i class="fas fa-info-circle mr-2"></i>
                             Information
+                        </button>
+                        <button class="tab-button flex items-center" data-tab="documents">
+                            <i class="fas fa-folder mr-2"></i>
+                            Documents
                         </button>
                         <button class="tab-button flex items-center" data-tab="work-board">
                             <i class="fas fa-clipboard-list mr-2"></i>
@@ -163,8 +166,20 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
 
                 <!-- Tab Content Area -->
                 <div class="flex-1 overflow-y-auto">
+                    <!-- Information Tab -->
+                    <div id="information" class="tab-content active">
+                        <div class="grid grid-cols-2 gap-6 h-full">
+                            <div class="col-span-2 justify-center h-full w-full">
+                                <div class="text-center">
+                                    <!--<h3 class="text-xl font-semibold mb-2">Information</h3>-->
+                                    <?php include('sv-informations.php') ?> <!-- sc means show client -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Documents Tab -->
-                    <div id="documents" class="tab-content active">
+                    <div id="documents" class="tab-content">
                         <div class="grid grid-cols-2 gap-6 h-full">
                             <div class="flex items-center col-span-2 justify-center h-full">
                                 <div class="text-center">
@@ -175,7 +190,7 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
                             </div>
                         </div>
                     </div>
-
+                    
                     <!-- Work Board Tab -->
                     <div id="work-board" class="tab-content">
                         <div class="grid grid-cols-2 gap-6 h-full">
@@ -198,13 +213,6 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
                                     <?php include('show-vendor-ledger.php') ?> <!-- sc means show vendor -->
                                 </div>
                             </div>
-                        </div>
-                    </div>
-
-                    <!-- Linked Travellers Tab -->
-                    <div id="linked-travellers" class="tab-content">
-                        <div class="h-full w-full">
-                            <?php include('tp-linked-travellers.php') ?> <!-- tp means Traveller Profile -->
                         </div>
                     </div>
 
@@ -235,6 +243,7 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
         document.addEventListener('DOMContentLoaded', function() {
             const tabButtons = document.querySelectorAll('.tab-button');
             const tabContents = document.querySelectorAll('.tab-content');
+            const tabFromUrl = "<?php echo $tabFromUrl; ?>";
 
             // Function to switch tabs
             function switchTab(tabId) {
@@ -267,8 +276,15 @@ $getVendor = $ip_port . "api/vendors/get-vendor.php?vid=$vendorId";
 
             // Initialize first tab as active
             if (tabButtons.length > 0) {
-                const firstTabId = tabButtons[3].getAttribute('data-tab');
+                const firstTabId = tabButtons[0].getAttribute('data-tab');
                 switchTab(firstTabId);
+            }
+            
+            if(tabFromUrl == 'ac'){
+                if (tabButtons.length > 0) {
+                    const firstTabId = tabButtons[3].getAttribute('data-tab');
+                    switchTab(firstTabId);
+                }
             }
         });
     </script>

@@ -797,7 +797,7 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
             const bloodGroup      = isUpload ? '' : (document.getElementById('bloodGroup')?.value || '');
 
             const travelerData = {
-                full_name: fullName,
+                full_name: fullName.toUpperCase(),
                 date_of_birth: dateOfBirth || null,
                 document_type: documentType,
                 document_number: documentNumber || null,

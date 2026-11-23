@@ -60,9 +60,10 @@ try {
             phone,
             address,
             status,
+            internal_control_info,
             meta_data
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
 
     // Execute
@@ -70,11 +71,12 @@ try {
         $uuid['uuid'],
         $uuid['sys_id'],
         $data['type'] ?? 'local agent',
-        $data['name'],
+        strtoupper($data['name']),
         json_encode($data['email']),
         json_encode($data['phone']),
         json_encode($data['address'] ?? null),
         $data['status'] ?? 'active',
+        json_encode(['reference' => $data['reference'] ?? []]),
         $metaDataJson
     ]);
 

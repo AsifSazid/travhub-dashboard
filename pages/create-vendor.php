@@ -15,7 +15,7 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Complete Work Entry</title>
+    <title>Add New Vendor</title>
     <link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -89,7 +89,12 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
                                 </label>
                             </div>
                         </div> -->
-
+                        <!-- Reference -->
+                        <div class="w-1/2">
+                            <h3 class="text-lg font-semibold text-gray-800 border-b pb-2 mb-2">Reference</h3>
+                            <?php include('./form-selects/employees.php'); ?>
+                        </div>
+                        
                         <?php include('./form-elements/basic-form-for-ctv.php'); ?>
 
                         <!-- Form Actions -->
@@ -182,6 +187,9 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
 
                 // Clear all secondary email inputs
                 secondaryEmailContainer.innerHTML = '';
+                
+                const empInput = document.getElementById('employeeInput');
+                if (empInput) empInput.value = '';
 
                 showMessage('Form has been reset', 'success');
             }
@@ -248,8 +256,18 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
                 state: formData.get('state'),
                 zip_code: formData.get('zip_code')
             };
-
-            console.log('Data to send:', data); // For debugging
+            
+            // Reference
+            const empInput = document.getElementById('employeeInput');
+            if (empInput && empInput.value.includes(' | ')) {
+                const parts = empInput.value.split(' | ');
+                data.reference = {
+                    employee_sys_id: parts[0].trim(),
+                    employee_name:   parts[1].trim()
+                };
+            } else {
+                data.reference = { employee_sys_id: '', employee_name: '' };
+            }
 
             // Send to server
             try {

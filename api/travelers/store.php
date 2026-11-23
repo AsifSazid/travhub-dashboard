@@ -283,7 +283,7 @@ try {
     $stmt->execute([
         $uuid['uuid'],
         $cleanSysId,
-        $data['full_name'],
+        strtoupper($data['full_name']),
         $data['date_of_birth'] ?? null,
         $phoneVal,
         $emailVal,

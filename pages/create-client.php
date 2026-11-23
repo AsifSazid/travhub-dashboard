@@ -16,7 +16,7 @@ $storeClientApi = $ip_port . "api/clients/store.php";
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Complete Work Entry</title>
+    <title>Add New Client</title>
     <link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -86,42 +86,51 @@ $storeClientApi = $ip_port . "api/clients/store.php";
 
                     <!-- Client Form -->
                     <form id="clientForm" class="space-y-6">
-                        <!-- Client Type -->
-                        <div>
-                            <label for="clientType" class="block text-sm font-medium text-gray-700 mb-2">
-                                Client Type <span class="text-red-500">*</span>
-                            </label>
-                            <div class="flex space-x-4">
-                                <label class="inline-flex items-center">
-                                    <input type="radio" name="type" value="general" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600" checked>
-                                    <span class="ml-2 text-gray-700">General</span>
+                        <!-- Client Type + Reference -->
+                        <div class="flex items-start gap-8">
+                            <!-- Client Type -->
+                            <div class="w-1/2">
+                                <label class="block text-sm font-medium text-gray-700 mb-2">
+                                    Client Type <span class="text-red-500">*</span>
                                 </label>
-                                <label class="inline-flex items-center">
-                                    <input type="radio" name="type" value="individual" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600">
-                                    <span class="ml-2 text-gray-700">Individual</span>
-                                </label>
-                                <label class="inline-flex items-center">
-                                    <input type="radio" name="type" value="company" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600">
-                                    <span class="ml-2 text-gray-700">Company</span>
-                                </label>
+                                <div class="flex space-x-4">
+                                    <label class="inline-flex items-center">
+                                        <input type="radio" name="type" value="general" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600" checked>
+                                        <span class="ml-2 text-gray-700">General</span>
+                                    </label>
+                                    <label class="inline-flex items-center">
+                                        <input type="radio" name="type" value="individual" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600">
+                                        <span class="ml-2 text-gray-700">Individual</span>
+                                    </label>
+                                    <label class="inline-flex items-center">
+                                        <input type="radio" name="type" value="company" onchange="toggleRepresentativeSection()" class="form-radio h-4 w-4 text-blue-600">
+                                        <span class="ml-2 text-gray-700">Company</span>
+                                    </label>
+                                </div>
+                            </div>
+                        
+                            <!-- Reference -->
+                            <div class="w-1/2">
+                                <h3 class="text-lg font-semibold text-gray-800 border-b pb-2 mb-2">Reference</h3>
+                                <?php include('./form-selects/employees.php'); ?>
                             </div>
                         </div>
 
-                        <!-- <div>
-                            <label for="vendorType" class="block text-sm font-medium text-gray-700 mb-2">
-                                Vendor Type <span class="text-red-500">*</span>
-                            </label>
-                            <div id="vendorType" class="flex space-x-4">
-                                <label class="inline-flex items-center">
-                                    <input type="radio" name="is_vendor" value="1" class="form-radio h-4 w-4 text-blue-600">
-                                    <span class="ml-2 text-gray-700">Is Vendor</span>
-                                </label>
-                                <label class="inline-flex items-center">
-                                    <input type="radio" name="is_vendor" value="0" class="form-radio h-4 w-4 text-blue-600" checked>
-                                    <span class="ml-2 text-gray-700">Not a Vendor</span>
-                                </label>
-                            </div>
-                        </div> -->
+                        <!-- <div>-->
+                        <!--    <label for="vendorType" class="block text-sm font-medium text-gray-700 mb-2">-->
+                        <!--        Vendor Type <span class="text-red-500">*</span>-->
+                        <!--    </label>-->
+                        <!--    <div id="vendorType" class="flex space-x-4">-->
+                        <!--        <label class="inline-flex items-center">-->
+                        <!--            <input type="radio" name="is_vendor" value="1" class="form-radio h-4 w-4 text-blue-600">-->
+                        <!--            <span class="ml-2 text-gray-700">Is Vendor</span>-->
+                        <!--        </label>-->
+                        <!--        <label class="inline-flex items-center">-->
+                        <!--            <input type="radio" name="is_vendor" value="0" class="form-radio h-4 w-4 text-blue-600" checked>-->
+                        <!--            <span class="ml-2 text-gray-700">Not a Vendor</span>-->
+                        <!--        </label>-->
+                        <!--    </div>-->
+                        <!--</div>-->
 
                         <?php include('./form-elements/basic-form-for-ctv.php'); ?>
 
@@ -242,6 +251,8 @@ $storeClientApi = $ip_port . "api/clients/store.php";
                 // Reset to default state (General selected)
                 document.querySelector('input[name="type"][value="general"]').checked = true;
                 toggleRepresentativeSection();
+                
+                 document.getElementById('employeeInput').value = '';
 
                 showMessage('Form has been reset', 'success');
             }
@@ -267,6 +278,18 @@ $storeClientApi = $ip_port . "api/clients/store.php";
                 rep_phone: formData.get('rep_phone'),
                 created_by: 'current_user' // Replace with actual user from session
             };
+            
+            // Reference parse from input value
+            const referenceRaw = document.getElementById('employeeInput').value;
+            let referenceData = { employee_name: '', employee_sys_id: '' };
+            
+            if (referenceRaw.includes(' | ')) {
+                const parts = referenceRaw.split(' | ');
+                referenceData.employee_sys_id = parts[0].trim();
+                referenceData.employee_name = parts[1].trim();
+            }
+            
+            data.reference = referenceData;
 
             // Collect phone information with type
             const primaryPhoneType = formData.get('primary_phone_type');

@@ -233,6 +233,9 @@ $toggleClientVendorApi = $ip_port . "api/clients/client-store.php";
                             <a href="show-clients.php?client_id=${client.sys_id}" class="text-blue-600 hover:text-blue-800 transition-colors" title="Details">
                                 <i class="fas fa-eye"></i>
                             </a>
+                            <a href="show-clients.php?client_id=${client.sys_id}&tab=ac" class="text-green-600 hover:text-green-800 transition-colors ml-3" title="Accounts">
+                                <i class="fas fa-calculator"></i>
+                            </a>
                         </td>
                     `;
             

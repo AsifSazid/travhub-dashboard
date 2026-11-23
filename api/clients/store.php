@@ -35,6 +35,15 @@ if (empty($data['phone'])) {
 try {
     // Generate UUID
     $uuid = generateIDs('clients');
+    
+    // full_name uppercase
+    $fullName = strtoupper($data['full_name']);
+    
+    // internal_control_info
+    $internalControlInfo = json_encode([
+        'reference' => $data['reference'] ?? []
+    ]);
+    
     $metaDataJson = buildMetaData(
         null,
         $_SESSION['user_name'] ?? 'system'
@@ -65,9 +74,10 @@ try {
             rep_name,
             rep_phone,
             status, 
+            internal_control_info,
             meta_data
         ) 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
 
     // Execute
@@ -75,13 +85,14 @@ try {
         $uuid['uuid'],
         $uuid['sys_id'],
         $data['type'] ?? 'individual',
-        $data['full_name'],
+        $fullName,
         json_encode($data['phone']),
         json_encode($data['email']),
         json_encode($data['address']),
         $data['rep_name'] ?? '',
         $data['rep_phone'] ?? '',
         $data['status'] ?? 'active',
+        $internalControlInfo,
         $metaDataJson
     ]);
 

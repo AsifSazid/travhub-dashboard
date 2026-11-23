@@ -6,6 +6,7 @@ if (empty($ip_port)) {
 }
 
 $clientId = $_GET['id'] ?? $_GET['client_id'] ?? null;
+$tabFromUrl = $_GET['tab'] ?? $_GET['tab'] ?? null;
 
 $sys_user = $authUser;
 
@@ -16,6 +17,7 @@ $getClientFinEntriesApi = $ip_port . "api/financial_entries/fin-entries.php?id=$
 $createWorkApi = $ip_port . "api/com_works/client-work-store.php?cid=$clientId";
 $storeWorkApi = $ip_port . "api/com_works/store.php";
 $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
+$getClientReferenceApi = $ip_port . "api/clients/get-client-reference.php?cid=$clientId";
 // $getClientFinEntriesApi = $ip_port . "api/financial_entries/client-fin-entries.php?client_id=$clientId";
 
 ?>
@@ -92,6 +94,7 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
     <script>
         const IP_PATH = `<?php echo $ip_port; ?>`;
         const GET_CLIENT_INFO_API = "<?php echo $getClient; ?>";
+        const GET_CLIENT_REFERENCE_API = "<?php echo $getClientReferenceApi; ?>";
 
         let clientName = '';
         
@@ -132,17 +135,17 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
                 <!-- Tabs Navigation -->
                 <div class="border-b border-gray-200 mb-6">
                     <div class="flex space-x-1 overflow-x-auto custom-scrollbar">
-                        <button class="tab-button flex items-center active" data-tab="details">
+                        <button class="tab-button flex items-center active" data-tab="information">
+                            <i class="fas fa-info-circle mr-2"></i>
+                            Information
+                        </button>
+                        <button class="tab-button flex items-center" data-tab="details">
                             <i class="fas fa-folder mr-2"></i>
                             Details
                         </button>
                         <button class="tab-button flex items-center" data-tab="documents">
                             <i class="fas fa-folder mr-2"></i>
                             Documents
-                        </button>
-                        <button class="tab-button flex items-center" data-tab="information">
-                            <i class="fas fa-info-circle mr-2"></i>
-                            Information
                         </button>
                         <button class="tab-button flex items-center" data-tab="work-board">
                             <i class="fas fa-clipboard-list mr-2"></i>
@@ -165,8 +168,20 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
 
                 <!-- Tab Content Area -->
                 <div class="flex-1 overflow-y-auto">
+                    <!-- Information Tab -->
+                    <div id="information" class="tab-content active">
+                        <div class="grid grid-cols-2 gap-6 h-full">
+                            <div class="col-span-2 justify-center h-full w-full">
+                                <div class="text-center">
+                                    <!--<h3 class="text-xl font-semibold mb-2">Information</h3>-->
+                                    <?php include('sc-informations.php') ?> <!-- sc means show client -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Details Tab -->
-                    <div id="details" class="tab-content active">
+                    <div id="details" class="tab-content">
                         <div class="grid grid-cols-3 gap-6 h-full">
                             <div class="col-span-2 h-full">
                                 <div class="text-center">
@@ -192,24 +207,11 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
                     </div>
 
                     <!-- Documents Tab -->
-                    <div id="documents" class="tab-content active">
+                    <div id="documents" class="tab-content">
                         <div class="grid grid-cols-2 gap-6 h-full">
                             <div class="col-span-2 justify-center h-full w-full">
                                 <div class="text-center">
                                     <?php include('sc-documents.php') ?> <!-- sc means show client -->
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Information Tab -->
-                    <div id="information" class="tab-content">
-                        <div class="grid grid-cols-2 gap-6 h-full">
-                            <div class="col-span-2 justify-center h-full w-full">
-                                <div class="text-center">
-                                    <h3 class="text-xl font-semibold mb-2">Information</h3>
-
-                                    <?php include('sc-informations.php') ?> <!-- sc means show client -->
                                 </div>
                             </div>
                         </div>
@@ -272,6 +274,7 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
         document.addEventListener('DOMContentLoaded', function() {
             const tabButtons = document.querySelectorAll('.tab-button');
             const tabContents = document.querySelectorAll('.tab-content');
+            const tabFromUrl = "<?php echo $tabFromUrl; ?>";
 
             // Function to switch tabs
             function switchTab(tabId) {
@@ -304,10 +307,46 @@ $getClient = $ip_port . "api/clients/get-client.php?cid=$clientId";
 
             // Initialize first tab as active
             if (tabButtons.length > 0) {
-                const firstTabId = tabButtons[4].getAttribute('data-tab');
+                const firstTabId = tabButtons[0].getAttribute('data-tab');
                 switchTab(firstTabId);
             }
+            
+            if(tabFromUrl == 'ac'){
+                if (tabButtons.length > 0) {
+                    const firstTabId = tabButtons[4].getAttribute('data-tab');
+                    switchTab(firstTabId);
+                }
+            }
         });
+        
+        function showToast(message, type = 'success') {
+            const existingToasts = document.querySelectorAll('.custom-toast');
+            existingToasts.forEach(toast => toast.remove());
+        
+            const toast = document.createElement('div');
+            toast.className = `custom-toast fixed bottom-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white z-50`;
+            toast.style.cssText = `
+                background: ${type === 'success' 
+                    ? 'linear-gradient(135deg, #10b981, #059669)' 
+                    : 'linear-gradient(135deg, #ef4444, #dc2626)'};
+                animation: fadeIn 0.3s ease-in-out;
+            `;
+            toast.innerHTML = `
+                <div class="flex items-center gap-3">
+                    <i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'} text-lg"></i>
+                    <span class="text-sm font-medium">${message}</span>
+                </div>
+            `;
+        
+            document.body.appendChild(toast);
+        
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(20px)';
+                toast.style.transition = 'all 0.3s ease-out';
+                setTimeout(() => { if (toast.parentNode) toast.remove(); }, 300);
+            }, 3000);
+        }
     </script>
 </body>
 

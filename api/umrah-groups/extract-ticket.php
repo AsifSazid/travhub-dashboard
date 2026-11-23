@@ -118,7 +118,7 @@ PROMPT;
 }
 
 // ── Gemini HTTP call helper ──────────────────────────────────
-function geminiCall(string $apiKey, string $model, array $parts, int $maxTokens = 2000): array
+function geminiCall(string $apiKey, string $model, array $parts, int $maxTokens = 8000): array
 {
     $payload = json_encode([
         'contents'        => [['parts' => $parts]],
@@ -181,7 +181,7 @@ function callGeminiTicket(string $apiKey, string $model, string $tmpPath, string
             ['text' => buildTicketPrompt()],
             ['inline_data' => ['mime_type'=>$mime,'data'=>base64_encode(file_get_contents($tmpPath))]],
         ];
-        $r    = geminiCall($apiKey, $model, $parts, 2000);
+        $r    = geminiCall($apiKey, $model, $parts, 8000);
         $data = json_decode($r['text'], true);
         if (!is_array($data)) throw new Exception('AI returned invalid JSON');
         return $data;
@@ -229,7 +229,7 @@ function callGeminiTicket(string $apiKey, string $model, string $tmpPath, string
             $partsN[] = ['inline_data' => ['mime_type'=>'image/png','data'=>$b64]];
         }
         try {
-            $rN     = geminiCall($apiKey, $model, $partsN, 1000);
+            $rN     = geminiCall($apiKey, $model, $partsN, 4000);
             $names  = json_decode($rN['text'], true);
             if (is_array($names)) {
                 $allPassengers = array_values(array_unique(array_merge($allPassengers, $names)));

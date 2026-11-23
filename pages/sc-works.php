@@ -150,13 +150,13 @@
             url.searchParams.append('cid', '<?php echo $clientId; ?>');
             url.searchParams.append('get_all', 'true'); // Optional: if your API supports getting all
             
-            console.log('Fetching all works:', url.toString());
+            // console.log('Fetching all works:', url.toString());
             
             const response = await fetch(url);
             if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
             
             const data = await response.json();
-            console.log('All works received:', data);
+            // console.log('All works received:', data);
             
             // Store all works
             if (data.works && Array.isArray(data.works)) {
@@ -510,8 +510,6 @@
     // ==================== INITIALIZATION ====================
     
     document.addEventListener('DOMContentLoaded', () => {
-        console.log('DOM loaded, initializing...');
-        
         // Fetch all works
         fetchAllWorks();
         
