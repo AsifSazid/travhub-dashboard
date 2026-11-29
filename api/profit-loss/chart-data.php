@@ -12,11 +12,14 @@
  *              (quarterly), '2026-H1' (half_yearly), '2026' (yearly)
  *              When set, the server resolves the page automatically.
  *
- * P&L formula:
- *   Revenue = account_head='sales'                             type='credit'
- *   COGS    = account_head='purchase'                          type='debit'
- *   OpEx    = account_head IN ('expense','payroll_expense')    type='debit'
- *   Net     = Revenue - COGS - OpEx
+ * P&L formula (three-tier):
+ *   Revenue          = account_head='sales'                                type='credit'
+ *   COGS             = account_head='purchase'                             type='debit'
+ *   Gross Profit     = Revenue - COGS
+ *   OpEx             = account_head IN ('expense','payroll_expense')       type='debit'
+ *   Operating Profit = Gross Profit - OpEx
+ *   Investor Returns = account_head='investor_return'                      type='debit'
+ *   Directors' Net   = Operating Profit - Investor Returns
  */
 
 require_once '../../server/db_connection.php';
@@ -220,11 +223,19 @@ $endStr   = $rangeEnd->format('Y-m-d');
 $chartStmt = $pdo->prepare("
     SELECT
         {$groupExpr} AS period_key,
-        SUM(CASE WHEN account_head = 'sales'                                     AND type = 'credit' THEN amount ELSE 0 END) AS revenue,
-        SUM(CASE WHEN account_head = 'purchase'                                  AND type = 'debit'  THEN amount ELSE 0 END) AS cogs,
-        SUM(CASE WHEN account_head IN ('expense','payroll_expense')              AND type = 'debit'  THEN amount ELSE 0 END) AS opex,
-        SUM(CASE WHEN account_head = 'sales'                                     AND type = 'credit' THEN amount ELSE 0 END)
-        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense') AND type = 'debit'  THEN amount ELSE 0 END) AS net
+        SUM(CASE WHEN account_head = 'sales'                                       AND type = 'credit' THEN amount ELSE 0 END) AS revenue,
+        SUM(CASE WHEN account_head = 'purchase'                                    AND type = 'debit'  THEN amount ELSE 0 END) AS cogs,
+        SUM(CASE WHEN account_head IN ('expense','payroll_expense')                AND type = 'debit'  THEN amount ELSE 0 END) AS opex,
+        SUM(CASE WHEN account_head = 'investor_return'                             AND type = 'debit'  THEN amount ELSE 0 END) AS investor_returns,
+        -- Gross Profit = Revenue - COGS
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head = 'purchase' AND type = 'debit'  THEN amount ELSE 0 END) AS gross_profit,
+        -- Operating Profit = Gross Profit - OpEx
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense')   AND type = 'debit'  THEN amount ELSE 0 END) AS operating_profit,
+        -- Directors' Net = Operating Profit - Investor Returns
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense','investor_return') AND type = 'debit' THEN amount ELSE 0 END) AS net
     FROM financial_entries
     WHERE date BETWEEN :start AND :end
     GROUP BY period_key
@@ -237,31 +248,39 @@ $rawGrouped = $chartStmt->fetchAll(PDO::FETCH_ASSOC);
 $byKey = [];
 foreach ($rawGrouped as $r) {
     $byKey[$r['period_key']] = [
-        'revenue' => (float)$r['revenue'],
-        'cogs'    => (float)$r['cogs'],
-        'opex'    => (float)$r['opex'],
-        'net'     => (float)$r['net'],
+        'revenue'           => (float)$r['revenue'],
+        'cogs'              => (float)$r['cogs'],
+        'gross_profit'      => (float)$r['gross_profit'],
+        'opex'              => (float)$r['opex'],
+        'operating_profit'  => (float)$r['operating_profit'],
+        'investor_returns'  => (float)$r['investor_returns'],
+        'net'               => (float)$r['net'],    // Directors' Net
     ];
 }
+
+$zero = ['revenue' => 0, 'cogs' => 0, 'gross_profit' => 0, 'opex' => 0,
+         'operating_profit' => 0, 'investor_returns' => 0, 'net' => 0];
 
 // Fill zeros for every expected label
 $grouped = [];
 foreach ($labels as $lbl) {
-    $lbl      = (string)$lbl;
-    $grouped[] = array_merge(
-        ['period_key' => $lbl],
-        $byKey[$lbl] ?? ['revenue' => 0, 'cogs' => 0, 'opex' => 0, 'net' => 0]
-    );
+    $lbl       = (string)$lbl;
+    $grouped[] = array_merge(['period_key' => $lbl], $byKey[$lbl] ?? $zero);
 }
 
 // ─── Period summary (totals within the current range) ────────────────────────
 $summaryStmt = $pdo->prepare("
     SELECT
-        SUM(CASE WHEN account_head = 'sales'                                     AND type = 'credit' THEN amount ELSE 0 END) AS total_revenue,
-        SUM(CASE WHEN account_head = 'purchase'                                  AND type = 'debit'  THEN amount ELSE 0 END) AS total_cogs,
-        SUM(CASE WHEN account_head IN ('expense','payroll_expense')              AND type = 'debit'  THEN amount ELSE 0 END) AS total_opex,
-        SUM(CASE WHEN account_head = 'sales'                                     AND type = 'credit' THEN amount ELSE 0 END)
-        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense') AND type = 'debit'  THEN amount ELSE 0 END) AS period_net,
+        SUM(CASE WHEN account_head = 'sales'                                       AND type = 'credit' THEN amount ELSE 0 END) AS total_revenue,
+        SUM(CASE WHEN account_head = 'purchase'                                    AND type = 'debit'  THEN amount ELSE 0 END) AS total_cogs,
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head = 'purchase' AND type = 'debit'  THEN amount ELSE 0 END) AS total_gross_profit,
+        SUM(CASE WHEN account_head IN ('expense','payroll_expense')                AND type = 'debit'  THEN amount ELSE 0 END) AS total_opex,
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense')   AND type = 'debit'  THEN amount ELSE 0 END) AS total_operating_profit,
+        SUM(CASE WHEN account_head = 'investor_return'                             AND type = 'debit'  THEN amount ELSE 0 END) AS total_investor_returns,
+        SUM(CASE WHEN account_head = 'sales'    AND type = 'credit' THEN amount ELSE 0 END)
+        - SUM(CASE WHEN account_head IN ('purchase','expense','payroll_expense','investor_return') AND type = 'debit' THEN amount ELSE 0 END) AS period_net,
         COUNT(DISTINCT DATE(date)) AS active_days
     FROM financial_entries
     WHERE date BETWEEN :start AND :end
@@ -275,7 +294,7 @@ unset($v);
 $recentStmt = $pdo->prepare("
     SELECT date, account_head, type, amount, purpose AS note
     FROM financial_entries
-    WHERE account_head IN ('sales','purchase','expense','payroll_expense')
+    WHERE account_head IN ('sales','purchase','expense','payroll_expense','investor_return')
       AND date BETWEEN :start AND :end
     ORDER BY date DESC
     LIMIT 50

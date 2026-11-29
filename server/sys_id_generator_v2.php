@@ -73,6 +73,10 @@ function _v2Registry(): array
         'master_visa_services' => ['table' => 'master_visa_services', 'short' => 'VS'],
         'visa_services'        => ['table' => 'visa_services',        'short' => 'VI'],
         'profit_loss'        => ['table' => 'profit_loss',        'short' => 'PL'],
+        'director_loans'      => ['table' => 'director_loans',      'short' => 'DL'],
+        'investment_services' => ['table' => 'investment_services', 'short' => 'IS'],
+        'investor_deals'      => ['table' => 'investor_deals',      'short' => 'IV'],
+        'investor_returns'    => ['table' => 'investor_returns',    'short' => 'IR'],
     ];
 }
 

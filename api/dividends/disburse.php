@@ -85,6 +85,16 @@ try {
     $runningBalance = $prevBalance;
     $breakdown      = [];
 
+    // Pre-fetch active loan query (reused per director)
+    $loanFetchStmt = $db->prepare("
+        SELECT dl.*, ld.name AS lender_name
+        FROM director_loans dl
+        JOIN directors ld ON ld.sys_id = dl.lender_sys_id COLLATE utf8mb4_unicode_ci
+        WHERE dl.borrower_sys_id = ? AND dl.status = 'active'
+        ORDER BY dl.start_date ASC
+        LIMIT 1
+    ");
+
     foreach ($directors as $dir) {
         $detailIds = generateIDs('director_dividend_details');
 
@@ -92,7 +102,7 @@ try {
         $own  = (float)$dir['total_percentage'];
         $amt  = round(($own / 100) * $totalProfit, 2);
 
-        // 4. Insert dividend_details
+        // 4. Insert dividend_details (gross amount — before loan redirect)
         $detailStmt->execute([
             $detailIds['uuid'],
             $detailIds['sys_id'],
@@ -105,7 +115,7 @@ try {
             json_encode($meta)
         ]);
 
-        // 4b. Record in director_transactions (dividend type)
+        // 4b. Record gross dividend in director_transactions
         $dtIds = generateIDs('director_transactions');
         $db->prepare("
             INSERT INTO director_transactions (uuid, sys_id, director_sys_id, type, amount, note, meta_data)
@@ -119,8 +129,7 @@ try {
             json_encode($meta)
         ]);
 
-        // 5. Double-entry per director: retained_earnings Dr + bank Cr
-        // Debit: retained_earnings (profit distributed → retained earnings reduces)
+        // 5. Double-entry: retained_earnings Dr + bank Cr (full gross amount)
         $feRetIds = generateIDs('financial_entries');
         $db->prepare("
             INSERT INTO financial_entries
@@ -139,7 +148,6 @@ try {
             json_encode($meta)
         ]);
 
-        // Credit: bank (cash goes out)
         $feBankIds = generateIDs('financial_entries');
         $db->prepare("
             INSERT INTO financial_entries
@@ -158,8 +166,81 @@ try {
             json_encode($meta)
         ]);
 
-        // 6. ac_banking_stmts per director
-        $runningBalance -= $amt;
+        // ── Phase 4: Loan redirect check ─────────────────────────────
+        // Does this director (borrower) have an active loan?
+        $loanFetchStmt->execute([$dir['sys_id']]);
+        $activeLoan = $loanFetchStmt->fetch();
+
+        $loanRedirectAmt = 0;
+        $loanNote        = null;
+
+        if ($activeLoan) {
+            $remaining  = round((float)$activeLoan['loan_amount'] - (float)$activeLoan['paid_amount'], 2);
+            $redirectPct = (float)$activeLoan['repayment_pct'];
+
+            // Amount to redirect = repayment_pct% of gross dividend
+            $proposed = round($amt * ($redirectPct / 100), 2);
+
+            // Cannot redirect more than what's remaining on the loan
+            $loanRedirectAmt = min($proposed, $remaining);
+
+            if ($loanRedirectAmt > 0) {
+                $loanNote = "Loan redirect {$redirectPct}% of dividend to {$activeLoan['lender_name']} [{$activeLoan['sys_id']}]";
+
+                // Update loan paid_amount
+                $newLoanPaid      = round((float)$activeLoan['paid_amount'] + $loanRedirectAmt, 2);
+                $newLoanRemaining = round((float)$activeLoan['loan_amount'] - $newLoanPaid, 2);
+                $loanNowSettled   = ($newLoanRemaining <= 0);
+
+                $db->prepare("
+                    UPDATE director_loans
+                    SET paid_amount  = ?,
+                        status       = ?,
+                        settled_date = ?,
+                        meta_data    = ?
+                    WHERE sys_id = ?
+                ")->execute([
+                    $newLoanPaid,
+                    $loanNowSettled ? 'settled' : 'active',
+                    $loanNowSettled ? $today : null,
+                    json_encode($meta),
+                    $activeLoan['sys_id'],
+                ]);
+
+                // director_transactions — borrower: loan_repay deduct
+                $dtRepayIds = generateIDs('director_transactions');
+                $db->prepare("
+                    INSERT INTO director_transactions (uuid, sys_id, director_sys_id, type, amount, note, meta_data)
+                    VALUES (?, ?, ?, 'withdraw', ?, ?, ?)
+                ")->execute([
+                    $dtRepayIds['uuid'], $dtRepayIds['sys_id'],
+                    $dir['sys_id'],
+                    $loanRedirectAmt,
+                    "Loan repayment (from dividend) to {$activeLoan['lender_name']} [{$activeLoan['sys_id']}]",
+                    json_encode($meta),
+                ]);
+
+                // director_transactions — lender: receive redirect
+                $dtLenderIds = generateIDs('director_transactions');
+                $db->prepare("
+                    INSERT INTO director_transactions (uuid, sys_id, director_sys_id, type, amount, note, meta_data)
+                    VALUES (?, ?, ?, 'invest', ?, ?, ?)
+                ")->execute([
+                    $dtLenderIds['uuid'], $dtLenderIds['sys_id'],
+                    $activeLoan['lender_sys_id'],
+                    $loanRedirectAmt,
+                    "Loan repayment received from {$dir['name']} (via dividend) [{$activeLoan['sys_id']}]",
+                    json_encode($meta),
+                ]);
+            }
+        }
+        // ── End loan redirect ─────────────────────────────────────────
+
+        // Actual cash to director = gross dividend − loan redirect
+        $dirActualAmt = round($amt - $loanRedirectAmt, 2);
+
+        // 6. ac_banking_stmts — borrower gets dirActualAmt
+        $runningBalance -= $dirActualAmt;
         $stmtIds = generateIDs('ac_banking_stmts');
         $db->prepare("
             INSERT INTO ac_banking_stmts
@@ -170,18 +251,41 @@ try {
             $stmtIds['uuid'], $stmtIds['sys_id'],
             $bank_account_id, $bankName,
             $today,
-            "Dividend: {$dir['name']} ({$own}%)",
-            $amt,
+            "Dividend: {$dir['name']} ({$own}%)" . ($loanRedirectAmt > 0 ? " [net after loan redirect]" : ''),
+            $dirActualAmt,
             $runningBalance,
             json_encode($meta)
         ]);
 
+        // 6b. If loan redirect happened — separate banking entry for lender
+        if ($loanRedirectAmt > 0) {
+            $runningBalance -= $loanRedirectAmt;
+            $lenderStmtIds = generateIDs('ac_banking_stmts');
+            $db->prepare("
+                INSERT INTO ac_banking_stmts
+                    (uuid, sys_id, ledger_db_id, name, date, particular,
+                     withdraw, deposit, balance, transfer_method, related_type, meta_data, is_historical)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'transfer', 7, ?, 0)
+            ")->execute([
+                $lenderStmtIds['uuid'], $lenderStmtIds['sys_id'],
+                $bank_account_id, $bankName,
+                $today,
+                "Loan redirect: {$dir['name']} → {$activeLoan['lender_name']} [{$activeLoan['sys_id']}]",
+                $loanRedirectAmt,
+                $runningBalance,
+                json_encode($meta)
+            ]);
+        }
+
         $breakdown[] = [
-            'director_sys_id'   => $dir['sys_id'],
-            'director_name'     => $dir['name'],
-            'investment'        => $inv,
-            'ownership_percent' => $own,
-            'dividend_amount'   => $amt
+            'director_sys_id'    => $dir['sys_id'],
+            'director_name'      => $dir['name'],
+            'investment'         => $inv,
+            'ownership_percent'  => $own,
+            'dividend_amount'    => $amt,
+            'loan_redirect'      => $loanRedirectAmt,
+            'actual_received'    => $dirActualAmt,
+            'loan_note'          => $loanNote,
         ];
     }
 
@@ -190,7 +294,7 @@ try {
     sendSuccess([
         'dividend_sys_id' => $dividendIds['sys_id'],
         'total_profit'    => $totalProfit,
-        'breakdown'       => $breakdown
+        'breakdown'       => $breakdown,
     ], 201);
 
 } catch (Exception $e) {

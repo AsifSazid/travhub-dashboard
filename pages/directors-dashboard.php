@@ -114,6 +114,22 @@ $base_ip_path = trim($ip_port, "/");
       </svg>
       Dividend
     </div>
+
+    <div class="nav-link flex items-center gap-3 px-4 py-[11px] rounded-[10px] text-[13.5px] font-medium text-white/55 cursor-pointer transition-all hover:text-white hover:bg-white/[0.07] my-0.5"
+         onclick="nav('loans')" data-page="loans">
+      <svg class="w-[17px] h-[17px] flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/>
+      </svg>
+      Director Loans
+    </div>
+
+    <div class="nav-link flex items-center gap-3 px-4 py-[11px] rounded-[10px] text-[13.5px] font-medium text-white/55 cursor-pointer transition-all hover:text-white hover:bg-white/[0.07] my-0.5"
+         onclick="nav('reinvest')" data-page="reinvest">
+      <svg class="w-[17px] h-[17px] flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+      </svg>
+      Reinvestment
+    </div>
   </nav>
 
   <!-- Bottom user strip -->
@@ -371,6 +387,329 @@ $base_ip_path = trim($ip_port, "/");
               <tr><td colspan="5" class="text-center py-8 text-navy/35"><div class="section-loader"><div class="spin"></div></div></td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ LOANS ══ -->
+    <div id="page-loans" class="page">
+
+      <!-- KPI row -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+        <div class="bg-navy rounded-2xl p-5 shadow-sm">
+          <div class="text-white/50 text-[11px] font-semibold mb-1 uppercase tracking-wide">Active Loans</div>
+          <div id="ln-active-count" class="text-white text-[22px] font-bold mb-0.5">—</div>
+          <div class="text-white/35 text-xs">Currently running</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
+          <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Total Outstanding</div>
+          <div id="ln-outstanding" class="text-[22px] font-bold text-red-500 mb-0.5">—</div>
+          <div class="text-navy/40 text-xs">Remaining to repay</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
+          <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Total Disbursed</div>
+          <div id="ln-total-disbursed" class="text-[22px] font-bold text-navy mb-0.5">—</div>
+          <div class="text-navy/40 text-xs">All-time loan amount</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
+          <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Fully Settled</div>
+          <div id="ln-settled-count" class="text-[22px] font-bold text-brand mb-0.5">—</div>
+          <div class="text-navy/40 text-xs">Completed repayments</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-5 mb-5">
+        <!-- Create Loan panel -->
+        <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6 h-fit">
+          <div class="flex items-center gap-3 mb-5">
+            <div class="w-10 h-10 rounded-[12px] bg-brand/10 flex items-center justify-center flex-shrink-0">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3da066" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg>
+            </div>
+            <div>
+              <div class="text-[15px] font-bold text-navy">Issue a Loan</div>
+              <div class="text-[11.5px] text-navy/45">Director-to-director internal loan</div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-3">
+            <div>
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Borrower (Director)</label>
+              <select id="ln-borrower" class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy bg-white outline-none focus:border-brand transition-colors">
+                <option value="">Select borrower…</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Lender (Director)</label>
+              <select id="ln-lender" class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy bg-white outline-none focus:border-brand transition-colors">
+                <option value="">Select lender…</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Loan Amount (BDT)</label>
+              <input id="ln-amount" type="number" min="1" step="any" placeholder="e.g. 100000"
+                class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+            </div>
+            <div>
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Repayment % from each Dividend</label>
+              <div class="relative">
+                <input id="ln-repay-pct" type="number" min="1" max="100" step="0.01" placeholder="e.g. 30"
+                  class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 pr-8 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+                <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-navy/40 font-semibold">%</span>
+              </div>
+              <div class="text-[11px] text-navy/40 mt-1">Auto-deducted from borrower's dividend on each disbursement.</div>
+            </div>
+            <div>
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Note (optional)</label>
+              <input id="ln-note" type="text" placeholder="Reason or reference…"
+                class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+            </div>
+            <div id="ln-err" class="text-[12px] text-red-500 font-medium bg-red-50 border border-red-100 rounded-lg px-3 py-2" style="display:none"></div>
+            <button onclick="createLoan()" class="w-full bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:opacity-90 transition-opacity mt-1">
+              Issue Loan
+            </button>
+          </div>
+        </div>
+
+        <!-- Active Loans cards -->
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <div class="text-[15px] font-bold text-navy">Active Loans</div>
+            <select id="ln-filter" onchange="loadLoans()" class="text-[12px] font-medium border border-[#e8eaf0] rounded-lg px-3 py-1.5 text-navy/70 bg-white outline-none hover:border-brand transition-colors">
+              <option value="">All Status</option>
+              <option value="active">Active</option>
+              <option value="settled">Settled</option>
+            </select>
+          </div>
+          <div id="ln-cards" class="flex flex-col gap-3">
+            <div class="flex items-center gap-2 py-6 text-navy/35 text-[13px]">
+              <div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Loan history table -->
+      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-[#f0f2f7]">
+          <div class="text-[15px] font-bold text-navy">Loan History</div>
+          <div class="text-[12px] text-navy/40">All loans — active &amp; settled</div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[12.5px]">
+            <thead>
+              <tr class="border-b border-[#f0f2f7] bg-[#fafafa]">
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Borrower</th>
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Lender</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Amount</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Paid</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Remaining</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Status</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Repay %</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Action</th>
+              </tr>
+            </thead>
+            <tbody id="ln-hist-tbody">
+              <tr><td colspan="8" class="text-center py-10 text-navy/35">
+                <div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div>
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ REINVESTMENT ══ -->
+    <div id="page-reinvest" class="page">
+
+      <div class="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-5 mb-5">
+        <!-- Reinvest form card -->
+        <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6">
+          <div class="flex items-center justify-between mb-5">
+            <div>
+              <div class="text-[16px] font-bold text-navy">Collective Reinvestment</div>
+              <div class="text-[12px] text-navy/45 mt-0.5">Reinvest dividends or manual cash into director equity</div>
+            </div>
+            <div class="flex items-center bg-[#F4F4F4] rounded-[10px] p-1 gap-1">
+              <button id="ri-src-dividend" onclick="switchReinvestSource('dividend')"
+                class="ri-src-btn px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all bg-white text-navy shadow-sm">
+                📈 Dividend
+              </button>
+              <button id="ri-src-manual" onclick="switchReinvestSource('manual')"
+                class="ri-src-btn px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all text-navy/55">
+                💵 Manual
+              </button>
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <div class="flex items-center justify-between mb-2">
+              <label class="text-[11.5px] font-semibold text-navy/55 uppercase tracking-wide">Select Directors</label>
+              <button onclick="toggleAllReinvest()" class="text-[11.5px] font-semibold text-brand hover:underline bg-transparent border-none cursor-pointer">Select All</button>
+            </div>
+            <div id="ri-dir-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+              <div class="col-span-4 text-navy/35 text-[13px] flex items-center gap-2 py-3">
+                <div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <div class="flex items-center gap-3 mb-3">
+              <label class="text-[11.5px] font-semibold text-navy/55 uppercase tracking-wide">Amount Mode</label>
+              <div class="flex items-center gap-2">
+                <button id="ri-amt-shared" onclick="switchAmtMode('shared')"
+                  class="ri-amt-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-brand bg-brand text-white transition-all cursor-pointer">
+                  Equal Split
+                </button>
+                <button id="ri-amt-custom" onclick="switchAmtMode('custom')"
+                  class="ri-amt-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-[#e8eaf0] text-navy/55 transition-all cursor-pointer hover:border-brand hover:text-brand">
+                  Custom per Director
+                </button>
+              </div>
+            </div>
+            <div id="ri-shared-wrap">
+              <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Total Amount to Reinvest (BDT)</label>
+              <input id="ri-shared-amt" type="number" min="1" step="any" placeholder="Total amount to split equally"
+                class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+              <div class="text-[11px] text-navy/40 mt-1">Will be split equally among selected directors.</div>
+            </div>
+            <div id="ri-custom-wrap" class="hidden">
+              <div class="text-[11.5px] font-semibold text-navy/55 mb-2">Individual amounts:</div>
+              <div id="ri-custom-inputs" class="flex flex-col gap-2"></div>
+            </div>
+          </div>
+
+          <div id="ri-dividend-fields" class="mb-4">
+            <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Dividend Reference (optional)</label>
+            <select id="ri-dividend-ref" class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy bg-white outline-none focus:border-brand transition-colors">
+              <option value="">No reference — standalone reinvestment</option>
+            </select>
+          </div>
+
+          <div id="ri-manual-fields" class="mb-4 hidden">
+            <div class="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" class="mt-0.5 flex-shrink-0"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <div class="text-[11.5px] text-amber-800">Manual reinvestment records a cash deposit into director equity. A bank account debit will be recorded.</div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Bank Account</label>
+                <select id="ri-bank-id" class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy bg-white outline-none focus:border-brand transition-colors">
+                  <option value="">Select bank…</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Bank Name</label>
+                <input id="ri-bank-name" type="text" placeholder="e.g. Dutch-Bangla Bank"
+                  class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+              </div>
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Note (optional)</label>
+            <input id="ri-note" type="text" placeholder="Reinvestment purpose or reference…"
+              class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+          </div>
+
+          <div id="ri-err" class="text-[12px] text-red-500 font-medium bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3" style="display:none"></div>
+
+          <div class="flex gap-3">
+            <button onclick="previewReinvest()" class="flex-1 border border-brand text-brand rounded-[10px] font-semibold text-[13px] py-2.5 bg-transparent cursor-pointer hover:bg-brand hover:text-white transition-colors">
+              Preview
+            </button>
+            <button onclick="submitReinvest()" class="flex-1 bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:opacity-90 transition-opacity">
+              Confirm Reinvestment
+            </button>
+          </div>
+
+          <div id="ri-preview" class="hidden mt-4 bg-[#F4F4F4] rounded-xl p-4">
+            <div class="text-[12.5px] font-bold text-navy mb-2">Reinvestment Preview</div>
+            <div id="ri-preview-rows" class="flex flex-col gap-1.5"></div>
+            <div class="border-t border-[#e8eaf0] mt-3 pt-2 flex items-center justify-between">
+              <span class="text-[12px] font-semibold text-navy/55">Total</span>
+              <span id="ri-preview-total" class="text-[14px] font-bold text-brand"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right stats -->
+        <div class="flex flex-col gap-4">
+          <div class="bg-navy rounded-2xl p-5 shadow-sm">
+            <div class="text-white/50 text-[11px] font-semibold mb-1 uppercase tracking-wide">Total Reinvested</div>
+            <div id="ri-total-amt" class="text-white text-[22px] font-bold mb-0.5">—</div>
+            <div class="text-white/35 text-xs">All directors combined</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
+            <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Dividend Reinvests</div>
+            <div id="ri-div-count" class="text-[22px] font-bold text-navy mb-0.5">—</div>
+            <div class="text-navy/40 text-xs">From dividend redirects</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
+            <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Manual Cash-Ins</div>
+            <div id="ri-manual-count" class="text-[22px] font-bold text-navy mb-0.5">—</div>
+            <div class="text-navy/40 text-xs">Direct capital injections</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reinvestment History -->
+      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-[#f0f2f7]">
+          <div class="text-[15px] font-bold text-navy">Reinvestment History</div>
+          <select id="ri-hist-filter" onchange="loadReinvestHistory()" class="text-[12px] font-medium border border-[#e8eaf0] rounded-lg px-3 py-1.5 text-navy/70 bg-white outline-none hover:border-brand transition-colors">
+            <option value="all">All Sources</option>
+            <option value="dividend">Dividend</option>
+            <option value="manual">Manual</option>
+          </select>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[12.5px]">
+            <thead>
+              <tr class="border-b border-[#f0f2f7] bg-[#fafafa]">
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Date</th>
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Director</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Amount</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Source</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Total Investment</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Ownership</th>
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Note</th>
+              </tr>
+            </thead>
+            <tbody id="ri-hist-tbody">
+              <tr><td colspan="7" class="text-center py-10 text-navy/35">
+                <div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div>
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Manual Repay Modal -->
+    <div id="m-loan-repay" class="modal-bg" onclick="if(event.target===this)closeModal('m-loan-repay')">
+      <div class="modal-box">
+        <div class="flex items-center justify-between mb-5">
+          <div class="text-[18px] font-bold text-navy">Manual Repayment</div>
+          <button onclick="closeModal('m-loan-repay')" class="w-8 h-8 rounded-lg bg-[#F4F4F4] flex items-center justify-center cursor-pointer border-none hover:bg-[#e8eaf0] transition-colors">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A2039" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="repay-loan-info" class="bg-[#F4F4F4] rounded-xl p-4 mb-4 text-[12.5px]"></div>
+        <input type="hidden" id="repay-loan-sys-id" />
+        <div class="mb-3">
+          <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Repayment Amount (BDT)</label>
+          <input id="repay-amount" type="number" min="1" step="any" placeholder="Amount to repay"
+            class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+        </div>
+        <div class="mb-4">
+          <label class="text-[11.5px] font-semibold text-navy/55 mb-1 block">Note (optional)</label>
+          <input id="repay-note" type="text" placeholder="Payment reference…"
+            class="w-full border border-[#e8eaf0] rounded-[10px] px-3 py-2.5 text-[13px] text-navy outline-none focus:border-brand transition-colors" />
+        </div>
+        <div id="repay-err" class="text-[12px] text-red-500 font-medium bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3" style="display:none"></div>
+        <div class="flex flex-col gap-2">
+          <button onclick="confirmRepay()" class="w-full bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:opacity-90 transition-opacity">Confirm Repayment</button>
+          <button onclick="closeModal('m-loan-repay')" class="w-full bg-transparent text-navy border border-[#d4d7e3] rounded-[10px] font-semibold text-[13px] py-2.5 cursor-pointer hover:border-navy transition-colors">Cancel</button>
         </div>
       </div>
     </div>
@@ -817,7 +1156,16 @@ const API = {
   },
   accounts: {
     transactionable: '../api/accounts/all-trxnable-accounts.php',
-  }
+  },
+  loans: {
+    create : '../api/director_loans/create.php',
+    all    : '../api/director_loans/all-loans.php',
+    repay  : '../api/director_loans/repay.php',
+  },
+  reinvest: {
+    submit  : '../api/director_transactions/collective-reinvest.php',
+    history : '../api/director_transactions/reinvest-history.php',
+  },
 };
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -875,6 +1223,8 @@ const pageTitles = {
   profiles:  ['Director Profiles','Detailed view of each director'],
   profitloss:['Profit / Loss','Track financial performance over time'],
   dividend:  ['Dividend','Calculate & disburse director dividends'],
+  loans:     ['Director Loans','Issue & track director-to-director loans'],
+  reinvest:  ['Reinvestment','Reinvest dividends or manual cash into equity'],
 };
 
 function nav(page) {
@@ -892,6 +1242,8 @@ function nav(page) {
     if (page === 'profiles')    renderProfiles();
     if (page === 'profitloss')  { plPeriod = 'monthly'; plPage = 0; loadPL(); }
     if (page === 'dividend')    { loadDivMonths(); loadDivHistory(); populateBankSelect('div-bank'); }
+    if (page === 'loans')       { loadLoans(); populateLoanDirectorSelects(); }
+    if (page === 'reinvest')    { loadReinvestData(); populateBankSelect('ri-bank-id'); }
 }
 
 // ── Sidebar (mobile) ─────────────────────────────────────────────────────────
@@ -1870,6 +2222,313 @@ async function showDetails(sys_id, meta = {}) {
       `<tr><td colspan="2" class="td-center" style="padding:24px; color:var(--c-red); font-size:13px;">Failed to load details.</td></tr>`;
   }
 }
+// ════════════════════════════════════════════════════
+//  LOANS MODULE
+// ════════════════════════════════════════════════════
+(function LoansModule() {
+
+  const AVC = ['#50BC81','#1A2039','#2d7dd2','#e63946','#f4a261','#8338ec'];
+
+  window.loadLoans = async function() {
+    const statusFilter = document.getElementById('ln-filter')?.value || '';
+    const cards = document.getElementById('ln-cards');
+    const tbody = document.getElementById('ln-hist-tbody');
+    if (cards) cards.innerHTML = `<div class="flex items-center gap-2 py-6 text-navy/35 text-[13px]"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div>`;
+    if (tbody) tbody.innerHTML = lnLoadCell(8);
+
+    try {
+      const raw   = await api(API.loans.all + (statusFilter ? `?status=${statusFilter}` : ''));
+      const loans = Array.isArray(raw) ? raw : (Array.isArray(raw?.loans) ? raw.loans : Object.values(raw?.loans||{}));
+      const active  = loans.filter(l => l.status === 'active');
+      const settled = loans.filter(l => l.status === 'settled');
+      const outstanding = active.reduce((s, l) => s + (Number(l.loan_amount) - Number(l.paid_amount)), 0);
+      const totalDisbursed = loans.reduce((s, l) => s + Number(l.loan_amount), 0);
+      lnSetEl('ln-active-count', active.length);
+      lnSetEl('ln-outstanding', fmt(outstanding));
+      lnSetEl('ln-total-disbursed', fmt(totalDisbursed));
+      lnSetEl('ln-settled-count', settled.length);
+
+      if (cards) {
+        if (!active.length) { cards.innerHTML = `<div class="text-navy/35 text-[13px] text-center py-6">No active loans.</div>`; }
+        else { cards.innerHTML = active.map(l => lnCard(l)).join(''); }
+      }
+      if (tbody) {
+        if (!loans.length) { tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-navy/35 text-[13px]">No loan records.</td></tr>`; return; }
+        tbody.innerHTML = loans.map(l => {
+          const rem = Number(l.loan_amount) - Number(l.paid_amount);
+          const badge = l.status === 'active'
+            ? `<span class="bg-blue-50 text-blue-600 text-[10.5px] font-semibold px-2 py-0.5 rounded-full">Active</span>`
+            : `<span class="bg-brand/10 text-brand text-[10.5px] font-semibold px-2 py-0.5 rounded-full">Settled</span>`;
+          return `<tr class="border-b border-[#f0f2f7] hover:bg-[#fafafa] transition-colors">
+            <td class="px-4 py-3 font-medium text-navy">${l.borrower_name||l.borrower_sys_id}</td>
+            <td class="px-4 py-3 text-navy/70">${l.lender_name||l.lender_sys_id}</td>
+            <td class="px-4 py-3 text-right font-semibold">${fmt(l.loan_amount)}</td>
+            <td class="px-4 py-3 text-right text-brand font-semibold">${fmt(l.paid_amount)}</td>
+            <td class="px-4 py-3 text-right text-red-500 font-semibold">${fmt(rem)}</td>
+            <td class="px-4 py-3 text-center">${badge}</td>
+            <td class="px-4 py-3 text-center text-navy/60">${l.repayment_pct}%</td>
+            <td class="px-4 py-3 text-center">${l.status==='active'?`<button onclick="openRepayModal('${l.sys_id}','${(l.borrower_name||'').replace(/'/g,"\\'")}',${rem},${l.repayment_pct})" class="text-[11.5px] font-semibold text-brand border border-brand/30 rounded-lg px-2.5 py-1 hover:bg-brand hover:text-white hover:border-brand transition-all cursor-pointer bg-transparent">Repay</button>`:'—'}</td>
+          </tr>`;
+        }).join('');
+      }
+    } catch(e) {
+      if (cards) cards.innerHTML = `<div class="text-red-400 text-[13px]">Failed to load loans.</div>`;
+    }
+  };
+
+  function lnCard(l) {
+    const rem = Number(l.loan_amount) - Number(l.paid_amount);
+    const pct = Number(l.loan_amount) > 0 ? Math.min(100, Math.round((Number(l.paid_amount)/Number(l.loan_amount))*100)) : 0;
+    const col = AVC[(l.borrower_name||'A').charCodeAt(0) % AVC.length];
+    return `<div class="bg-white border border-[#e8eaf0] rounded-2xl p-4 shadow-sm">
+      <div class="flex items-start justify-between mb-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-[10px] flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0" style="background:${col}">${(l.borrower_name||'?')[0]}</div>
+          <div>
+            <div class="text-[13.5px] font-bold text-navy">${l.borrower_name||l.borrower_sys_id}</div>
+            <div class="text-[11px] text-navy/40">from ${l.lender_name||l.lender_sys_id}</div>
+          </div>
+        </div>
+        <span class="bg-blue-50 text-blue-600 text-[10.5px] font-semibold px-2 py-0.5 rounded-full">Active</span>
+      </div>
+      <div class="grid grid-cols-3 gap-2 mb-3">
+        <div class="bg-[#F4F4F4] rounded-xl p-2.5 text-center"><div class="text-[10px] font-semibold text-navy/40 uppercase mb-0.5">Loan</div><div class="text-[12.5px] font-bold text-navy">${fmt(l.loan_amount)}</div></div>
+        <div class="bg-brand/5 rounded-xl p-2.5 text-center"><div class="text-[10px] font-semibold text-navy/40 uppercase mb-0.5">Paid</div><div class="text-[12.5px] font-bold text-brand">${fmt(l.paid_amount)}</div></div>
+        <div class="bg-red-50 rounded-xl p-2.5 text-center"><div class="text-[10px] font-semibold text-navy/40 uppercase mb-0.5">Left</div><div class="text-[12.5px] font-bold text-red-500">${fmt(rem)}</div></div>
+      </div>
+      <div class="mb-3">
+        <div class="flex justify-between text-[10.5px] text-navy/40 mb-1"><span>Repaid</span><span>${pct}%</span></div>
+        <div class="h-1.5 bg-[#e8eaf0] rounded-full overflow-hidden"><div class="h-full bg-brand rounded-full transition-all" style="width:${pct}%"></div></div>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] text-navy/45">Auto-repay: <strong>${l.repayment_pct}%</strong>/dividend</span>
+        <button onclick="openRepayModal('${l.sys_id}','${(l.borrower_name||'').replace(/'/g,"\\'")}',${rem},${l.repayment_pct})" class="text-[11.5px] font-semibold text-brand border border-brand/30 rounded-lg px-3 py-1 hover:bg-brand hover:text-white hover:border-brand transition-all cursor-pointer bg-transparent">Manual Repay</button>
+      </div>
+    </div>`;
+  }
+
+  window.createLoan = async function() {
+    const borrower = document.getElementById('ln-borrower').value;
+    const lender   = document.getElementById('ln-lender').value;
+    const amount   = parseFloat(document.getElementById('ln-amount').value);
+    const repayPct = parseFloat(document.getElementById('ln-repay-pct').value);
+    const note     = document.getElementById('ln-note').value.trim();
+    const errEl    = document.getElementById('ln-err');
+    errEl.style.display = 'none';
+    if (!borrower)           { lnShowErr(errEl,'Select a borrower.'); return; }
+    if (!lender)             { lnShowErr(errEl,'Select a lender.'); return; }
+    if (borrower === lender) { lnShowErr(errEl,'Borrower and lender cannot be the same.'); return; }
+    if (!amount || amount<=0){ lnShowErr(errEl,'Enter a valid loan amount.'); return; }
+    if (!repayPct||repayPct<=0||repayPct>100){ lnShowErr(errEl,'Repayment % must be 1–100.'); return; }
+    try {
+      await api(API.loans.create,'POST',{borrower_sys_id:borrower,lender_sys_id:lender,loan_amount:amount,repayment_pct:repayPct,note});
+      toast('Loan issued!','success');
+      ['ln-borrower','ln-lender','ln-amount','ln-repay-pct','ln-note'].forEach(id => { const el = document.getElementById(id); if(el) el.value=''; });
+      loadLoans();
+    } catch(e) { lnShowErr(errEl,e.message); }
+  };
+
+  window.openRepayModal = function(sysId, borrowerName, remaining, repayPct) {
+    document.getElementById('repay-loan-sys-id').value = sysId;
+    document.getElementById('repay-amount').value = '';
+    document.getElementById('repay-note').value   = '';
+    document.getElementById('repay-err').style.display = 'none';
+    document.getElementById('repay-loan-info').innerHTML = `
+      <div class="flex justify-between items-center mb-1"><span class="font-semibold text-navy">${borrowerName}</span><span class="text-[11px] text-navy/40">Auto ${repayPct}%/dividend</span></div>
+      <div class="text-[12px] text-navy/55">Outstanding: <strong class="text-red-500">${fmt(remaining)}</strong></div>`;
+    openModal('m-loan-repay');
+  };
+
+  window.confirmRepay = async function() {
+    const sysId  = document.getElementById('repay-loan-sys-id').value;
+    const amount = parseFloat(document.getElementById('repay-amount').value);
+    const note   = document.getElementById('repay-note').value.trim();
+    const errEl  = document.getElementById('repay-err');
+    errEl.style.display = 'none';
+    if (!amount||amount<=0) { lnShowErr(errEl,'Enter a valid amount.'); return; }
+    try {
+      await api(API.loans.repay,'POST',{loan_sys_id:sysId,amount,note});
+      toast('Repayment recorded!','success');
+      closeModal('m-loan-repay');
+      loadLoans();
+    } catch(e) { lnShowErr(errEl,e.message); }
+  };
+
+  window.populateLoanDirectorSelects = async function() {
+    const selB = document.getElementById('ln-borrower');
+    const selL = document.getElementById('ln-lender');
+    if (!selB || selB.options.length > 1) return;
+    try {
+      const dirs = S.dirs.length ? S.dirs : await api(API.directors.getAll);
+      const opts = dirs.filter(d => d.status==='active'||d.status==='1').map(d => `<option value="${d.sys_id}">${d.name}</option>`).join('');
+      selB.innerHTML = `<option value="">Select borrower…</option>${opts}`;
+      selL.innerHTML = `<option value="">Select lender…</option>${opts}`;
+    } catch(e) {}
+  };
+
+  function lnLoadCell(cols) { return `<tr><td colspan="${cols}" class="text-center py-10 text-navy/35"><div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div></td></tr>`; }
+  function lnShowErr(el,msg) { el.textContent=msg; el.style.display='block'; }
+  function lnSetEl(id,val) { const el=document.getElementById(id); if(el) el.textContent=val; }
+
+})();
+
+// ════════════════════════════════════════════════════
+//  REINVESTMENT MODULE
+// ════════════════════════════════════════════════════
+(function ReinvestModule() {
+
+  let _riSrc = 'dividend', _riAmt = 'shared';
+
+  window.switchReinvestSource = function(src) {
+    _riSrc = src;
+    document.querySelectorAll('.ri-src-btn').forEach(b => { b.classList.remove('bg-white','text-navy','shadow-sm'); b.classList.add('text-navy/55'); });
+    const a = document.getElementById(`ri-src-${src}`);
+    a.classList.add('bg-white','text-navy','shadow-sm'); a.classList.remove('text-navy/55');
+    document.getElementById('ri-dividend-fields').style.display = src==='dividend'?'':'none';
+    document.getElementById('ri-manual-fields').style.display   = src==='manual'?'':'none';
+    riHidePreview();
+  };
+
+  window.switchAmtMode = function(mode) {
+    _riAmt = mode;
+    document.querySelectorAll('.ri-amt-btn').forEach(b => {
+      b.className = 'ri-amt-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-[#e8eaf0] text-navy/55 transition-all cursor-pointer hover:border-brand hover:text-brand';
+    });
+    const a = document.getElementById(`ri-amt-${mode}`);
+    a.className = 'ri-amt-btn text-[11.5px] font-semibold px-3 py-1 rounded-lg border border-brand bg-brand text-white transition-all cursor-pointer';
+    document.getElementById('ri-shared-wrap').classList.toggle('hidden', mode!=='shared');
+    document.getElementById('ri-custom-wrap').classList.toggle('hidden', mode!=='custom');
+    if (mode==='custom') riBuildCustomInputs();
+    riHidePreview();
+  };
+
+  function riBuildCustomInputs() {
+    const selected = [...document.querySelectorAll('.ri-dir-chk:checked')].map(el=>({sys_id:el.value,name:el.dataset.name}));
+    const container = document.getElementById('ri-custom-inputs');
+    if (!selected.length) { container.innerHTML='<div class="text-[12px] text-navy/40">Select directors above first.</div>'; return; }
+    container.innerHTML = selected.map(d=>`<div class="flex items-center gap-2"><div class="w-7 h-7 rounded-lg bg-navy flex items-center justify-center text-white text-[11px] font-bold flex-shrink-0">${d.name[0]}</div><label class="text-[12.5px] font-medium text-navy flex-1 truncate">${d.name}</label><input type="number" min="1" step="any" data-dir="${d.sys_id}" placeholder="Amount" class="ri-custom-amt w-28 border border-[#e8eaf0] rounded-lg px-2 py-1.5 text-[12.5px] text-navy outline-none focus:border-brand transition-colors" /></div>`).join('');
+  }
+
+  window.toggleAllReinvest = function() {
+    const chks = [...document.querySelectorAll('.ri-dir-chk')];
+    const all  = chks.every(c=>c.checked);
+    chks.forEach(c => { c.checked=!all; riUpdateCard(c); });
+    if (_riAmt==='custom') riBuildCustomInputs();
+  };
+
+  function riUpdateCard(chk) {
+    const card = chk.closest('.ri-dir-card');
+    if (!card) return;
+    card.style.borderColor = chk.checked?'#50BC81':'#e8eaf0';
+    card.style.background  = chk.checked?'rgba(80,188,129,0.06)':'';
+  }
+
+  window.loadReinvestData = async function() {
+    try {
+      const dirs = S.dirs.length ? S.dirs : await api(API.directors.getAll);
+      const grid = document.getElementById('ri-dir-grid');
+      const active = dirs.filter(d=>d.status==='active'||d.status==='1');
+      if (!active.length) { grid.innerHTML='<div class="text-navy/35 text-[13px] col-span-4">No active directors.</div>'; }
+      else {
+        grid.innerHTML = active.map(d=>`<label class="ri-dir-card flex items-center gap-2 border border-[#e8eaf0] rounded-xl px-3 py-2.5 cursor-pointer transition-all"><input type="checkbox" class="ri-dir-chk w-4 h-4 cursor-pointer flex-shrink-0" style="accent-color:#50BC81" value="${d.sys_id}" data-name="${d.name}" onchange="(function(el){var c=el.closest('.ri-dir-card');c.style.borderColor=el.checked?'#50BC81':'#e8eaf0';c.style.background=el.checked?'rgba(80,188,129,0.06)':'';if(window._riAmtMode==='custom')document.querySelectorAll('.ri-dir-chk:checked').length&&void 0;})(this)" /><div class="text-[12.5px] font-semibold text-navy truncate">${d.name}</div></label>`).join('');
+      }
+    } catch(e) {}
+    try {
+      const history = await api(API.div.history);
+      const sel = document.getElementById('ri-dividend-ref');
+      history.forEach(h => { const o=document.createElement('option');o.value=h.sys_id;o.textContent=`${dateStr(h.created_at)} — ${fmt(h.total_distributed)}`;sel.appendChild(o); });
+    } catch(e) {}
+    loadReinvestHistory();
+  };
+
+  window.loadReinvestHistory = async function() {
+    const src   = document.getElementById('ri-hist-filter')?.value||'all';
+    const tbody = document.getElementById('ri-hist-tbody');
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-navy/35"><div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div></td></tr>`;
+    try {
+      const raw     = await api(API.reinvest.history+(src!=='all'?`?source=${src}`:''));
+      const records = Array.isArray(raw) ? raw : (Array.isArray(raw?.reinvestments) ? raw.reinvestments : Object.values(raw?.reinvestments||{}));
+      const totalAmt = records.reduce((s,r)=>s+Number(r.amount),0);
+      riSetEl('ri-total-amt',   fmt(totalAmt));
+      riSetEl('ri-div-count',   records.filter(r=>r.note&&r.note.includes('dividend')).length);
+      riSetEl('ri-manual-count',records.filter(r=>!r.note||!r.note.includes('dividend')).length);
+      if (!records.length) { tbody.innerHTML=`<tr><td colspan="7" class="text-center py-8 text-navy/35 text-[13px]">No reinvestment records.</td></tr>`; return; }
+      tbody.innerHTML = records.map(r => {
+        const isDiv = r.note&&r.note.toLowerCase().includes('dividend');
+        const badge = isDiv ? `<span class="bg-brand/10 text-brand text-[10.5px] font-semibold px-2 py-0.5 rounded-full">Dividend</span>` : `<span class="bg-blue-50 text-blue-600 text-[10.5px] font-semibold px-2 py-0.5 rounded-full">Manual</span>`;
+        return `<tr class="border-b border-[#f0f2f7] hover:bg-[#fafafa] transition-colors">
+          <td class="px-4 py-3 text-navy/60">${dateStr(r.created_at)}</td>
+          <td class="px-4 py-3 font-medium text-navy">${r.director_name||r.director_sys_id}</td>
+          <td class="px-4 py-3 text-right font-bold text-brand">${fmt(r.amount)}</td>
+          <td class="px-4 py-3 text-center">${badge}</td>
+          <td class="px-4 py-3 text-right text-navy/70">${r.current_total_investment?fmt(r.current_total_investment):'—'}</td>
+          <td class="px-4 py-3 text-right text-navy/70">${r.current_ownership_percent?pct(r.current_ownership_percent):'—'}</td>
+          <td class="px-4 py-3 text-navy/50">${r.note||'—'}</td>
+        </tr>`;
+      }).join('');
+    } catch(e) { tbody.innerHTML=`<tr><td colspan="7" class="text-center py-4 text-red-400">Failed to load.</td></tr>`; }
+  };
+
+  window.previewReinvest = function() {
+    const payload = riBuildPayload(); if (!payload) return;
+    const preview = document.getElementById('ri-preview');
+    const rows    = document.getElementById('ri-preview-rows');
+    const totalEl = document.getElementById('ri-preview-total');
+    const totalAmt = payload.directors.reduce((s,d)=>s+d.amount,0);
+    rows.innerHTML = payload.directors.map(d=>`<div class="flex justify-between items-center text-[12.5px]"><span class="text-navy/70">${d.name||d.director_sys_id}</span><span class="font-semibold text-navy">${fmt(d.amount)}</span></div>`).join('');
+    totalEl.textContent = fmt(totalAmt);
+    preview.classList.remove('hidden');
+  };
+
+  window.submitReinvest = async function() {
+    const payload = riBuildPayload(); if (!payload) return;
+    const errEl = document.getElementById('ri-err'); errEl.style.display='none';
+    try {
+      await api(API.reinvest.submit,'POST',payload);
+      toast('Reinvestment recorded!','success');
+      document.querySelectorAll('.ri-dir-chk').forEach(el=>{ el.checked=false; const c=el.closest('.ri-dir-card'); if(c){c.style.borderColor='#e8eaf0';c.style.background='';} });
+      document.getElementById('ri-shared-amt').value='';
+      document.getElementById('ri-note').value='';
+      riHidePreview();
+      loadReinvestHistory();
+    } catch(e) { errEl.textContent=e.message; errEl.style.display='block'; }
+  };
+
+  function riBuildPayload() {
+    const errEl = document.getElementById('ri-err'); errEl.style.display='none';
+    const selected = [...document.querySelectorAll('.ri-dir-chk:checked')];
+    if (!selected.length) { errEl.textContent='Select at least one director.'; errEl.style.display='block'; return null; }
+    let directors = [];
+    if (_riAmt==='shared') {
+      const total = parseFloat(document.getElementById('ri-shared-amt').value);
+      if (!total||total<=0) { errEl.textContent='Enter a valid amount.'; errEl.style.display='block'; return null; }
+      const each = +(total/selected.length).toFixed(2);
+      directors = selected.map(el=>({director_sys_id:el.value,name:el.dataset.name,amount:each}));
+    } else {
+      const inputs = [...document.querySelectorAll('.ri-custom-amt')];
+      for (const inp of inputs) {
+        const amt = parseFloat(inp.value);
+        if (!amt||amt<=0) { errEl.textContent='Enter amounts for all selected directors.'; errEl.style.display='block'; return null; }
+        directors.push({director_sys_id:inp.dataset.dir,amount:amt});
+      }
+      selected.forEach(el => { const ex=directors.find(d=>d.director_sys_id===el.value); if(ex) ex.name=el.dataset.name; });
+    }
+    const payload = {source:_riSrc, directors, note:document.getElementById('ri-note').value.trim()};
+    if (_riSrc==='dividend') { const ref=document.getElementById('ri-dividend-ref').value; if(ref) payload.dividend_sys_id=ref; }
+    else {
+      const bankId=document.getElementById('ri-bank-id').value; const bankName=document.getElementById('ri-bank-name').value.trim();
+      if(!bankId)   { errEl.textContent='Select a bank account.'; errEl.style.display='block'; return null; }
+      if(!bankName) { errEl.textContent='Enter a bank name.'; errEl.style.display='block'; return null; }
+      payload.bank_account_id=bankId; payload.bank_name=bankName;
+    }
+    return payload;
+  }
+
+  function riHidePreview() { document.getElementById('ri-preview').classList.add('hidden'); }
+  function riSetEl(id,val) { const el=document.getElementById(id); if(el) el.textContent=val; }
+
+})();
+
 // ═══════════════════════════════════════════════════
 //  INIT
 // Mobile burger button

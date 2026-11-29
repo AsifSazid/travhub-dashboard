@@ -72,6 +72,14 @@ function generateUUID(PDO $pdo, string $tag): string
         // Document Intelligence Pipeline (v2)
         'batches'   => ['table' => 'batches',   'column' => 'sys_id', 'short' => 'BT'],
         'documents' => ['table' => 'documents', 'column' => 'sys_id', 'short' => 'DC'],
+        
+        // Director — Phase 4
+        'director_loans'      => ['table' => 'director_loans',      'column' => 'sys_id', 'short' => 'DL'],
+        
+        // Investor Deals — Phase 2
+        'investment_services' => ['table' => 'investment_services', 'column' => 'sys_id', 'short' => 'IS'],
+        'investor_deals'      => ['table' => 'investor_deals',      'column' => 'sys_id', 'short' => 'ID'],
+        'investor_returns'    => ['table' => 'investor_returns',    'column' => 'sys_id', 'short' => 'IR'],
 
     ];
 

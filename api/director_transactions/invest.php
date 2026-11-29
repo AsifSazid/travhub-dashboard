@@ -182,7 +182,7 @@ try {
         ]);
     }
 
-    // 6. Calculate New Balance and Percentage
+    // 6. Calculate new total investment for this director
     $stmtBal = $db->prepare("
         SELECT SUM(CASE WHEN type = 'invest' THEN amount ELSE -amount END) as total
         FROM director_transactions
@@ -191,24 +191,29 @@ try {
     $stmtBal->execute([$director_sys_id]);
     $newTotalInvestment = (float) $stmtBal->fetchColumn();
 
-    $newPercentage = calcOwnership($newTotalInvestment);
+    // Phase 1: ownership = 100 / count(active_directors) — equal for all
+    // resyncAllOwnership() updates ALL active directors at once
+    resyncAllOwnership();
+    $newPercentage = calcOwnership();
 
-    // 7. Update director_balances
+    // Also update this director's total_investment in director_balances
     $updBalance = $db->prepare("
         UPDATE director_balances
         SET total_investment = ?,
-            total_percentage = ?,
             meta_data = ?
         WHERE director_sys_id = ?
     ");
     $updBalance->execute([
         $newTotalInvestment,
-        $newPercentage,
         json_encode($meta),
         $director_sys_id
     ]);
 
     $db->commit();
+
+    // Check if amount exceeds director quota (excess → investor model)
+    $quota       = getDirectorQuota();
+    $overQuota   = ($amount > $quota && $quota > 0) ? round($amount - $quota, 2) : 0;
 
     sendSuccess([
         'transaction_sys_id' => $tranxIdData['sys_id'],
@@ -216,6 +221,10 @@ try {
         'amount'             => $amount,
         'total_investment'   => $newTotalInvestment,
         'ownership_percent'  => $newPercentage,
+        'over_quota_amount'  => $overQuota,
+        'over_quota_note'    => $overQuota > 0
+            ? 'BDT ' . number_format($overQuota, 2) . ' exceeds director quota — route to investor model'
+            : null,
         'message'            => 'Investment recorded successfully'
     ], 201);
 

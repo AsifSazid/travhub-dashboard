@@ -31,19 +31,18 @@ try {
         sendError('No data found', 404);
     }
 
-    $totalInv   = (float)$row['total_investment'];
-    $totalDirs  = (int)$row['total_directors'];
-    
-    // calcOwnership function-ti dhore nichchi upore define kora ache
-    $totalOwn   = calcOwnership($totalInv);
+    $totalInv  = (float)$row['total_investment'];
+    $totalDirs = (int)$row['total_directors'];
 
-    // Tomar sendSuccess helper bebohar kora holo
+    // Phase 1: ownership = 100 / n — equal for all active directors
+    $pctEach = calcOwnership();
+    $quota   = getDirectorQuota();
+
     sendSuccess([
-        'total_directors'  => $totalDirs,
-        'total_investment' => $totalInv,
-        'total_ownership'  => $totalOwn,
-        'base_unit'        => $cleanBasePrice,
-        'base_ownership'   => 12.5
+        'total_directors'        => $totalDirs,
+        'total_investment'       => $totalInv,
+        'ownership_per_director' => $pctEach,
+        'quota_per_director'     => $quota,
     ]);
 
 } catch (Exception $e) {

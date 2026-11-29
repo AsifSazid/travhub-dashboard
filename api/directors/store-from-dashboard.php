@@ -93,25 +93,37 @@ $newId = (int) $db->lastInsertId();
 
 $dirBalanceSysId = generateIDs('director_balances');
 
-$totalPercentage   = calcOwnership($investAmount);
+// Phase 1: Insert with 0% placeholder — resyncAllOwnership() will fix all directors below
+$db->prepare("INSERT INTO director_balances (uuid, sys_id, director_sys_id, total_investment, total_percentage, meta_data) VALUES (?, ?, ?, ?, 0, ?)")
+   ->execute([$dirBalanceSysId['uuid'], $dirBalanceSysId['sys_id'], $sys_id, (float)$investAmount, $meta]);
 
-// Initialise balance cache row
-$db->prepare("INSERT INTO director_balances (uuid, sys_id, director_sys_id, total_investment, total_percentage, meta_data) VALUES (?, ?, ?, ?, ?, ?)")
-   ->execute([$dirBalanceSysId['uuid'], $dirBalanceSysId['sys_id'], $sys_id, $investAmount, $totalPercentage, $meta]);
-   
 $dirTranxSysId = generateIDs('director_transactions');
-   
+
 $db->prepare("INSERT INTO director_transactions (uuid, sys_id, director_sys_id, type, amount, note, meta_data) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    ->execute([$dirTranxSysId['uuid'], $dirTranxSysId['sys_id'], $sys_id, 'invest', $investAmount, 'starting investment', $meta]);
+    ->execute([$dirTranxSysId['uuid'], $dirTranxSysId['sys_id'], $sys_id, 'invest', (float)$investAmount, 'starting investment', $meta]);
+
+// Resync ALL active directors' ownership % (including the new director just inserted)
+resyncAllOwnership();
+$newPct = calcOwnership();
+
+// Quota check — excess goes to investor model
+$quota     = getDirectorQuota();
+$overQuota = ((float)$investAmount > $quota && $quota > 0)
+             ? round((float)$investAmount - $quota, 2)
+             : 0;
 
 sendSuccess([
-    'id'     => $newId,
-    'uuid'   => $uuid,
-    'sys_id' => $sys_id,
-    'name'   => $name,
-    'email'  => $email,
-    'phone'  => $phone,
-    'status' => $status,
-    'total_investment'  => 0,
-    'ownership_percent' => 0
+    'id'                 => $newId,
+    'uuid'               => $uuid,
+    'sys_id'             => $sys_id,
+    'name'               => $name,
+    'email'              => $email,
+    'phone'              => $phone,
+    'status'             => $status,
+    'total_investment'   => (float)$investAmount,
+    'ownership_percent'  => $newPct,
+    'over_quota_amount'  => $overQuota,
+    'over_quota_note'    => $overQuota > 0
+        ? 'BDT ' . number_format($overQuota, 2) . ' exceeds director quota — route to investor model'
+        : null,
 ], 201);
