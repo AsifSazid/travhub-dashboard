@@ -34,18 +34,39 @@ if ($method === 'POST') {
 $userName = $_SESSION['user_name'] ?? 'system';
 
 /**
- * Normalize whatever is stored in traveler_sys_ids into a clean
- * array of {traveler_sys_id, name} objects.
- * Handles legacy data where it might still be plain strings.
+ * Normalize whatever is stored in traveler_sys_ids into a clean array
+ * of ref objects. Handles legacy data where it might still be plain
+ * strings.
+ *
+ * BUGFIX: this used to keep ONLY {traveler_sys_id, name} and silently
+ * drop every other field (passport_no, given_name, surname, dob,
+ * passport_expiry, passport_smb_path) that the 'link' action's passport
+ * snapshot actually writes. Since 'link' re-normalizes the EXISTING refs
+ * array before appending the new traveler (to check for duplicates),
+ * every already-linked traveler's passport snapshot was getting wiped
+ * out on the next unrelated link/unlink call to the same work — this
+ * was the real cause of a linked traveler's passport number silently
+ * disappearing after it had briefly shown correctly. Now every field a
+ * ref object may carry is preserved through normalization; only the
+ * legacy "plain string" shape has no snapshot data to carry forward.
  */
 function _normalizeTravelerRefs(array $raw): array
 {
     $out = [];
     foreach ($raw as $item) {
         if (is_array($item) && isset($item['traveler_sys_id'])) {
-            $out[] = ['traveler_sys_id' => $item['traveler_sys_id'], 'name' => $item['name'] ?? ''];
+            $out[] = [
+                'traveler_sys_id'   => $item['traveler_sys_id'],
+                'name'              => $item['name'] ?? '',
+                'given_name'        => $item['given_name'] ?? '',
+                'surname'           => $item['surname'] ?? '',
+                'passport_no'       => $item['passport_no'] ?? '',
+                'passport_expiry'   => $item['passport_expiry'] ?? '',
+                'dob'               => $item['dob'] ?? '',
+                'passport_smb_path' => $item['passport_smb_path'] ?? '',
+            ];
         } elseif (is_string($item)) {
-            // legacy plain sys_id string — name unknown until refreshed
+            // legacy plain sys_id string — nothing to carry forward
             $out[] = ['traveler_sys_id' => $item, 'name' => ''];
         }
     }

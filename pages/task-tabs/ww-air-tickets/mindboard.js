@@ -389,7 +389,15 @@ window._noteBubble = function _noteBubble(n) {
     const canDel   = !creator || creator === (window.CURRENT_USER ?? '');
     const sysId    = _e(n.sys_id);
     const content  = n.content ?? '';
-    const fileUrl  = n.serve_url ?? n.file_url ?? '';
+    // const fileUrl  = n.serve_url ?? n.file_url ?? '';
+    
+    const url = n.serve_url ?? n.file_url ?? '';
+
+    const params = new URLSearchParams(url.split('?')[1] ?? '');
+    const note_id = params.get('note_id') ?? '';
+
+    const fileUrl = API.fileServe + `?note_id=${encodeURIComponent(note_id)}`;
+
     const fileName = n.file_name ?? '';
 
     // "Used in Q-00X" badge — meta_data.used_in_quotations থেকে পড়ে,
@@ -473,8 +481,8 @@ window._noteBubble = function _noteBubble(n) {
         const pagesRaw = n.pages_json ?? [];
         const pages = Array.isArray(pagesRaw) ? pagesRaw : (typeof pagesRaw === 'string' ? JSON.parse(pagesRaw) : []);
         const serveBase = window._at.cfg.api.fileServe
-            ?? window._at.cfg.api.notes.replace('api/works/notes.php', 'api/file/serve.php')
-                             .replace('api/tasks/notes.php', 'api/file/serve.php');
+            ?? window._at.cfg.api.notes.replace('api/works/notes.php', `${api.fileServe}`)
+                             .replace('api/tasks/notes.php', `${api.fileServe}`);
 
         const pagesHtml = pages.map((pg, i) => {
             const pgUrl = `${serveBase}?note_id=${encodeURIComponent(n.sys_id)}&page=${i}`;
@@ -518,6 +526,8 @@ window._noteBubble = function _noteBubble(n) {
         </div>`;
     }
     if (n.note_type === 'image') {
+        // console.log(fileUrl);
+        
         return `<div class="at-note-bubble at-note-image" style="align-self:flex-start;max-width:780px;position:relative;">
             <input type="checkbox" class="at-gen-select-cb" data-note-id="${sysId}"
                 onchange="window._genToggleNoteSelect('${sysId}', this.checked)"
@@ -677,7 +687,7 @@ window.atCopyPageImage = async function(pgUrl) {
 
 // ── Share PDF pages (server has rebuilt PDF on any page delete) ─
 window.atSharePdfPages = async function(noteSysId) {
-    const serveBase = window._at.cfg.api.fileServe ?? window._at.cfg.api.notes.replace('api/tasks/notes.php', 'api/file/serve.php');
+    const serveBase = window._at.cfg.api.fileServe ?? window._at.cfg.api.notes.replace('api/tasks/notes.php', `${api.fileServe}`);
     const pdfUrl    = `${serveBase}?note_id=${encodeURIComponent(noteSysId)}&dl=1`;
     try {
         const res  = await fetch(`${window._at.cfg.api.notes}?action=list&work_sys_id=${encodeURIComponent(window._at.cfg.workSysId)}`);
@@ -1126,7 +1136,7 @@ function _genQuotFormHtml(quotation) {
                 </div>
                 <pre style="background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-size:11px;font-family:monospace;white-space:pre-wrap;max-height:200px;overflow-y:auto;margin:0;">${_e(rawGds)}</pre>
             </div>` : ''}
-            <div style="margin-bottom:8px;"><b>Airline:</b> ${_e(g.airline || '—')}</div>
+            <div style="margin-bottom:8px;"><b>Airline:</b> ${_e(g.airline || '—')} &nbsp; <b>Baggage:</b> ${_e(g.baggage || '—')}</div>
             <table style="width:100%;font-size:11px;border-collapse:collapse;margin-bottom:10px;">
                 <thead><tr style="color:#6B7280;text-align:left;">
                     <th style="padding:4px;">Flight</th><th>Route</th><th>Date</th><th>Dep</th><th>Arr</th>
@@ -1387,6 +1397,12 @@ function _genBuildQuotationSavePayload(q, type) {
             gross_fare: grossFare,
             net_fare: netFare,
             total_payable: totalPayable,
+            // Baggage (confirmed requirement): captured by the extraction
+            // prompt (generate-from-notes.php's _genGdsQuotation) same as
+            // SOTO already does via prices[].desc — kept in form_data
+            // (the same free-form JSON blob SOTO uses) since GDS has no
+            // per-fare-option row to attach it to.
+            form_data: { baggage: g.baggage || '' },
         };
     }
     // SOTO — Gemini এখন so.prices[] হিসেবেই multiple baggage/price option

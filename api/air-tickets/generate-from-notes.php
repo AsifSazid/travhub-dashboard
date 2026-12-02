@@ -364,6 +364,7 @@ STEP 2 — Build raw_gds: reconstruct the standard GDS display text (Amadeus/Sab
 STEP 3 — Fill segments[]: one entry PER FLIGHT from step 1. NEVER leave segments empty if flights are visible.
 STEP 4 — Fill fares[]: extract ADT/CHD/INF prices. If exact fare not shown, estimate from total or put 0. NEVER leave fares empty if a price is visible.
 STEP 5 — Detect currency from source. Put fare amounts in ORIGINAL currency (do not convert).
+STEP 6 — Fill baggage: the checked baggage allowance, if shown anywhere in the source (e.g. "2 PIECES", "30KG", "2 PIECES / 30KG", "2PC(35KG)"). Combine a piece count and/or weight into one short string exactly as the source states it (e.g. "2 Pieces", "30 KG", "2 Pieces (30 KG)"). Leave "" if not shown — never guess a default allowance.
 
 Raw GDS format (for raw_gds field):
 - Flight lines: " {N}  {AL}  {FLT}  {CLS} {DDMON} {D}  {DEP}  {ARR}  {HHMM}  {HHMM}"
@@ -379,6 +380,7 @@ Return ONLY a JSON object (no markdown) with this exact shape:
     "raw_gds": "",
     "currency": "BDT",
     "conversion_rate": 1,
+    "baggage": "",
     "segments": [
       { "flight": "", "class": "", "date": "", "route": "", "departure": "", "arrival": "", "tag": "D1" }
     ],
@@ -437,6 +439,7 @@ SYS;
         $parsed['gds'] = [
             'airline'  => $parsed['airline']  ?? '',
             'raw_gds'  => $parsed['raw_gds']  ?? '',
+            'baggage'  => $parsed['baggage']  ?? '',
             'segments' => $parsed['segments'] ?? [],
             'fares'    => $parsed['fares']    ?? [],
         ];

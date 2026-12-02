@@ -52,6 +52,7 @@ require_once __DIR__ . '/../../server/ai-gemini.php';
 $method   = $_SERVER['REQUEST_METHOD'];
 $action   = $_GET['action'] ?? '';
 $userName = $_SESSION['user_name'] ?? 'system';
+$userId   = $_SESSION['user_id']   ?? '';
 
 // POST body parse
 $body = [];
@@ -202,6 +203,169 @@ function _localId(array $existing, string $prefix): string
     return $prefix . '-' . str_pad($max + 1, 3, '0', STR_PAD_LEFT);
 }
 
+// ── Helper: Booking Copy extraction prompt (Gemini) ───────────
+// Deliberately narrower than the Confirmation extraction prompt — a
+// Booking never has issued ticket numbers yet (those only exist once the
+// airline issues tickets, which is recorded at Confirmation stage), so
+// ticket_number is intentionally NOT requested here.
+function _bookingCopyPrompt(): string
+{
+    return <<<PROMPT
+Extract airline booking details from this booking confirmation/itinerary document (PDF/image) and return ONLY valid JSON matching this exact schema.
+
+SCHEMA:
+{
+  "pnr": "",
+  "airline": "",
+  "airline_code": "",
+  "airline_ref": "",
+  "segments": [
+    {
+      "flight": "",
+      "cls": "",
+      "date": "DDMMM",
+      "route": "FROM-TO",
+      "departure": "HHMM",
+      "arrival": "HHMM",
+      "tag": "O"
+    }
+  ],
+  "baggage_pieces": 0,
+  "baggage_kg": 0,
+  "cabin": "",
+  "duration": "",
+  "aircraft": "",
+  "departure_terminal": "",
+  "arrival_terminal": "",
+  "meal": "",
+  "seat": "",
+  "fares": [
+    {
+      "type": "ADT/CHD/INF",
+      "pax": 0,
+      "base_fare": 0,
+      "taxes": 0,
+      "gross_fare": 0,
+      "net_fare": 0,
+      "payable": 0
+    }
+  ],
+  "passengers": [
+    {
+      "name": "",
+      "given_name": "",
+      "surname": "",
+      "passport_no": "",
+      "dob": "DD-MM-YYYY"
+    }
+  ],
+  "currency": "BDT"
+}
+
+EXTRACTION RULES:
+- pnr: the booking/reservation reference code (labels: PNR, BOOKING REF, RESERVATION CODE, REC LOC, CONFIRMATION CODE). Do NOT extract ticket numbers — bookings never carry ticket numbers at this stage.
+- airline_code: the airline's own alphanumeric designator code (e.g. "BG", "EK", "QR") if shown separately from the airline's full name.
+- airline_ref: an airline reference number distinct from the PNR, if the document shows one separately (e.g. "Airline Ref", "Carrier Reference"). Leave "" if there is no such separate field.
+- route: "FROM-TO" using IATA airport codes when present, otherwise city names.
+- date: DDMMM format (e.g. 21AUG). departure/arrival: 24h HHMM format.
+- tag: "O" (Outbound) or "I" (Inbound/Return) — which direction of the overall trip this segment belongs to. Figure this out by looking at the WHOLE trip, not just one segment in isolation:
+  - Find the passenger's true origin city (the FROM of the very first segment) and true final destination/home-return city.
+  - Follow the chain of segments in document order. A segment is OUTBOUND ("O") as long as the journey is still moving away from the origin toward the destination — this includes every connecting/transit flight of that same outward trip (e.g. Dhaka→Kunming then Kunming→Shanghai are BOTH "O": Kunming is a transit stop mid-journey, not a new direction).
+  - Once a segment's FROM city is the destination the outbound journey arrived at (or once the chain of flights visibly turns back toward the origin city), that segment and every segment after it in the same return journey are INBOUND ("I") — including that return journey's own transit/connecting stops (e.g. Shanghai→Kunming then Kunming→Dhaka are BOTH "I").
+  - A one-way trip (no return flights at all) — tag every segment "O".
+  - Do NOT tag based on segment position/index alone and do NOT treat every stop as a new direction — only the outbound→inbound turnaround point changes the tag, transit stops within the same direction do not.
+  - If you genuinely cannot determine direction from the document (e.g. it is clearly a multi-city trip with 3+ distinct, unrelated cities rather than a there-and-back trip), tag every segment "O" and do not guess.
+- baggage_pieces, baggage_kg, cabin, duration, aircraft, departure_terminal, arrival_terminal, meal, seat: these are BOOKING-LEVEL fields (one value each per document), not per-segment. Extract them once, representing the overall/primary values shown on the document (if the document lists them per-leg, use the first/primary leg's values).
+  - baggage_pieces / baggage_kg: the checked baggage allowance, split into its two possible components — a piece count (e.g. "2 PIECES" → baggage_pieces: 2) and/or a weight in kilograms (e.g. "30KG" → baggage_kg: 30). A document may print either one alone, or both together (e.g. "2 PIECES / 30KG" or "2PC(35KG)") — extract whichever is actually present; leave the other at 0 when the document doesn't state it. Never guess or assume a default allowance — only use what's explicitly printed, and never invent a piece count just because a weight is given (or vice versa).
+  - cabin: the cabin/class shown, whether labeled "Class" or "Cabin" (e.g. "Economy", "Business", "Y", "J").
+  - duration: total flight duration as printed (e.g. "7h 45m").
+  - aircraft: aircraft model/type if shown (e.g. "Airbus A330", "Boeing 777"), separate from the flight number.
+  - departure_terminal / arrival_terminal: terminal numbers/labels if shown separately for departure and arrival (e.g. "Terminal 1", "T3").
+  - meal: meal plan if indicated (e.g. "Meal", "No Meal", "Snack", a specific meal code). Use "" if not mentioned at all.
+  - seat: pre-assigned seat number if shown (e.g. "14C"). Use "" if no seat assignment is visible (the UI will show this as N/A).
+- fares: extract whatever fare/price information is visible, even if it is only a single total amount — do NOT return an empty array just because there is no itemized base/tax breakdown.
+  - If the document shows a full breakdown per passenger type (ADT/CHD/INF) with separate base fare, taxes, and total — extract one fares[] entry per passenger type with all of those fields filled in.
+  - If the document shows only ONE total amount for all passengers (no base/tax split, no per-type split) — still return ONE fares[] entry: type="ADT", pax=the total passenger count, gross_fare=that total amount, base_fare=that same total amount (since it can't be split further), taxes=0, net_fare=0, payable=0. A single total is still a fare — extracting it is more useful than an empty array.
+  - If the document shows a total AND a tax/surcharge line separately (even without a full per-type breakdown), put the tax amount in taxes and (total - taxes) in base_fare.
+  - Only return an empty fares[] array if there is truly NO price/amount of any kind visible anywhere in the document.
+  - type: "ADT" (Adult), "CHD"/"CNN" (Child), "INF" (Infant) — if the document doesn't distinguish passenger types, use "ADT" with pax = total passenger count.
+- passengers: list every traveler/passenger named on the document (labels: Passenger, Traveler, Pax Name, Guest). Include passport_no only if actually printed on this document — do NOT guess it. name: full name as printed; also split into given_name/surname when the document shows them separately or the name is clearly "SURNAME/GIVEN" or "GIVEN SURNAME" format. dob: only if printed on this document.
+- Populate only fields that are clearly present in the document — use "" for missing strings, 0 for missing numbers, [] for missing arrays. Never fabricate baggage_pieces, baggage_kg, cabin, duration, aircraft, terminal, meal, or seat values — leave "" (or 0 for the baggage numbers) if not explicitly printed.
+PROMPT;
+}
+
+// ── Helper: parse a combined baggage display string back into its two
+// numeric components. The rendered ticket's "Baggage" field is in-place
+// editable as ONE text field for a quick on-document fix (e.g. staff
+// notice it says "2 Pieces" but the airline actually allows "2 Pieces
+// (30 KG)" and retype it right there) — the underlying data model is
+// still the two separate baggage_pieces/baggage_kg fields, so a save
+// from that field has to be parsed back into them. Accepts the formats
+// this page itself produces ("2 Pieces", "30 KG", "2 Pieces (30 KG)")
+// as well as reasonable variations (singular "Piece", no space before
+// the unit, "KGS"). Falls back to 0 for whichever half isn't found —
+// never throws, so a staff member typing something unparseable just
+// clears that half rather than erroring out.
+function _parseBaggageString(string $s): array {
+    $pieces = 0;
+    $kg     = 0.0;
+    if (preg_match('/(\d+)\s*Piece/i', $s, $m)) $pieces = (int)$m[1];
+    if (preg_match('/([\d.]+)\s*KGS?/i', $s, $m)) $kg = (float)$m[1];
+    return ['baggage_pieces' => $pieces, 'baggage_kg' => $kg];
+}
+
+// ── Helper: field-by-field compare of extracted vs existing booking ──
+// Returns a flat list of mismatches the user can resolve one-by-one.
+function _compareBookingData(array $extracted, array $existing): array
+{
+    $mismatches = [];
+
+    $cmpScalar = function($field, $label) use (&$mismatches, $extracted, $existing) {
+        $ex = trim((string)($extracted[$field] ?? ''));
+        $cu = trim((string)($existing[$field]  ?? ''));
+        if ($ex !== '' && $ex !== $cu) {
+            $mismatches[] = ['field' => $field, 'label' => $label, 'existing' => $cu, 'extracted' => $ex];
+        }
+    };
+    $cmpScalar('pnr', 'PNR');
+    $cmpScalar('airline', 'Airline');
+    $cmpScalar('airline_code', 'Airline Code');
+    $cmpScalar('airline_ref', 'Airline Reference');
+    $cmpScalar('baggage_pieces', 'Baggage (Pieces)');
+    $cmpScalar('baggage_kg', 'Baggage (KG)');
+    $cmpScalar('cabin', 'Cabin/Class');
+    $cmpScalar('duration', 'Duration');
+    $cmpScalar('aircraft', 'Aircraft');
+    $cmpScalar('departure_terminal', 'Departure Terminal');
+    $cmpScalar('arrival_terminal', 'Arrival Terminal');
+    $cmpScalar('meal', 'Meal');
+    $cmpScalar('seat', 'Seat');
+
+    // Segments — compare as a joined route summary since segment arrays
+    // rarely line up 1:1 when a booking copy has more/less detail than
+    // what was keyed in manually.
+    $routeStr = fn($segs) => implode(' / ', array_map(fn($s) => trim($s['route'] ?? ''), is_array($segs) ? $segs : []));
+    $exRoute = $routeStr($extracted['segments'] ?? []);
+    $cuRoute = $routeStr($existing['segments_json'] ?? []);
+    if ($exRoute !== '' && $exRoute !== $cuRoute) {
+        $mismatches[] = ['field' => 'segments', 'label' => 'Flight Segments (route)', 'existing' => $cuRoute, 'extracted' => $exRoute];
+    }
+
+    // Fares — only compare if the extraction actually found fare figures
+    if (!empty($extracted['fares'])) {
+        $sumKey = fn($fares, $key) => array_sum(array_map(fn($f) => (float)($f[$key] ?? 0) * (float)($f['pax'] ?? 1), is_array($fares) ? $fares : []));
+        foreach (['net_fare' => 'Net Fare', 'payable' => 'Payable'] as $key => $label) {
+            $exVal = round($sumKey($extracted['fares'], $key), 2);
+            $cuVal = round($sumKey($existing['pricing_json'] ?? [], $key), 2);
+            if ($exVal > 0 && abs($exVal - $cuVal) > 0.01) {
+                $mismatches[] = ['field' => $key, 'label' => $label, 'existing' => $cuVal, 'extracted' => $exVal];
+            }
+        }
+    }
+
+    return $mismatches;
+}
+
 // ── Helper: Mind Board note-এর meta_data-তে "এই quotation-এ ব্যবহৃত হয়েছে"
 // মার্ক করা — note bubble-এ badge দেখানোর জন্য (mindboard.js এই ফিল্ড
 // পড়ে "Used in Q-00X" badge বসায়)। note-এ কোনো নতুন column যোগ করিনি,
@@ -310,9 +474,456 @@ try {
     }
 
     // ════════════════════════════════════════════════════════
+    // GET — list works that have at least one booking, for the
+    // Booking Copy picker (Work select → Booking select) inside
+    // booking-air-ticket.php when it's opened with no id/token/w
+    // params. Authenticated only (session checked by the page
+    // before it ever calls this).
+    // ════════════════════════════════════════════════════════
+    if ($method === 'GET' && $action === 'list_bookable_works') {
+        if (!isset($_SESSION['user_email'])) {
+            ob_clean();
+            http_response_code(401);
+            echo json_encode(['status' => 'error', 'message' => 'Not authenticated']);
+            exit;
+        }
+        // works.sys_id is the table's own primary key — work_sys_id is
+        // only the FOREIGN-KEY column name used by other tables (like
+        // air_tickets) that reference a work. Joining on w.work_sys_id
+        // (a column that doesn't exist on works) was the bug.
+        // works.sys_id and air_tickets.work_sys_id were created under
+        // different default collations on this DB (utf8mb4_general_ci vs
+        // utf8mb4_unicode_ci — SQLSTATE[HY000] 1267 "Illegal mix of
+        // collations... for operation '='" on this JOIN), most likely
+        // because the two tables/columns were added to the schema at
+        // different times before the project settled on one collation.
+        // Forcing both sides to the same collation here fixes this one
+        // query without needing an ALTER TABLE migration; the proper
+        // long-term fix is bringing every text column onto one collation
+        // (see note left for Asif), but that's a separate, deliberate
+        // schema change, not something to do inline in a bugfix.
+        $sql = "
+            SELECT at.work_sys_id, at.task_sys_id, at.at_bookings,
+                   w.work_name, w.client_info, w.service_type, w.meta_data
+            FROM air_tickets at
+            LEFT JOIN works w ON w.sys_id COLLATE utf8mb4_unicode_ci = at.work_sys_id COLLATE utf8mb4_unicode_ci
+            WHERE at.at_bookings IS NOT NULL AND at.at_bookings != '' AND at.at_bookings != '[]'
+        ";
+        $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        $works = [];
+        foreach ($rows as $r) {
+            $bookings = json_decode($r['at_bookings'], true) ?: [];
+            if (empty($bookings)) continue;
+            $clientInfo = $r['client_info'] ? (json_decode($r['client_info'], true) ?: []) : [];
+            // created_by_date lives inside works.meta_data as a JSON
+            // object ({"created_by_date":{"user":...,"date":"DD-MM-YYYY
+            // HH:MM"}, "updated_by_date":[...]}) — works has no own
+            // created_at column, per the confirmed requirement for the
+            // date-range filter on the Booking Copy work list.
+            $workMeta = $r['meta_data'] ? (json_decode($r['meta_data'], true) ?: []) : [];
+            $createdDateRaw = $workMeta['created_by_date']['date'] ?? '';
+            $createdDateIso = '';
+            if ($createdDateRaw) {
+                $dt = DateTime::createFromFormat('d-m-Y H:i', $createdDateRaw);
+                if ($dt) $createdDateIso = $dt->format('Y-m-d');
+            }
+            $works[] = [
+                'work_sys_id'   => $r['work_sys_id'],
+                'task_sys_id'   => $r['task_sys_id'],
+                'work_name'     => $r['work_name'] ?? '',
+                'client_name'   => $clientInfo['name'] ?? $clientInfo['client_name'] ?? '',
+                'client_sys_id' => $clientInfo['sys_id'] ?? $clientInfo['client_sys_id'] ?? '',
+                'booking_count' => count($bookings),
+                'created_date'  => $createdDateIso, // 'YYYY-MM-DD' or '' — for the date-range filter, sorts/compares cleanly
+            ];
+        }
+        ob_clean();
+        echo json_encode(['status' => 'success', 'works' => $works]);
+        exit;
+    }
+
+    // ════════════════════════════════════════════════════════
+    // GET — PUBLIC booking lookup for booking-air-ticket.php
+    // No session/auth required — access is controlled entirely by the
+    // booking_sys_id + share_token pair (same unguessable-link model as
+    // pay-invoice.php's invoice public_token).
+    //
+    // ⚠️ booking_sys_id (B-001, B-002...) is generated LOCALLY inside
+    // each air_tickets row's own at_bookings array via _localId() — it is
+    // NOT globally unique, so two different tasks/works can each have
+    // their own, completely different "B-002". The first version of this
+    // endpoint used JSON_SEARCH across the whole table to guess which row
+    // contained the id, which could — and did — silently return a WRONG
+    // row's booking of the same local id, making a perfectly valid share
+    // link fail with "invalid or expired" (real bug, found via user
+    // report + DB check: the same "B-002" existed in two rows). Fixed by
+    // requiring the row's own task_sys_id/work_sys_id in the URL too
+    // (embedded by get_booking_share_link) so the exact row is looked up
+    // directly, with no guessing.
+    // ════════════════════════════════════════════════════════
+    if ($method === 'GET' && $action === 'get_booking_public') {
+        $bookingSysId = $_GET['id']    ?? '';
+        $shareToken   = $_GET['token'] ?? '';
+        $pubTaskSysId = $_GET['t']     ?? '';
+        $pubWorkSysId = $_GET['w']     ?? '';
+        if (!$bookingSysId || !$shareToken || (!$pubTaskSysId && !$pubWorkSysId)) {
+            ob_clean();
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'Invalid or missing link.']);
+            exit;
+        }
+
+        $row = $pubWorkSysId ? _fetchRowByWork($pdo, $pubWorkSysId) : _fetchRow($pdo, $pubTaskSysId);
+
+        $booking = null;
+        if ($row) {
+            foreach ($row['at_bookings'] as $b) {
+                if (($b['sys_id'] ?? '') === $bookingSysId) { $booking = $b; break; }
+            }
+        }
+
+        if (!$booking || ($booking['share_token'] ?? '') === '' || !hash_equals($booking['share_token'], $shareToken)) {
+            ob_clean();
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'This link is invalid or has expired.']);
+            exit;
+        }
+
+        // Real linked travelers for this booking's work — works.traveler_sys_ids
+        // already carries a passport snapshot (name, passport_no, etc.) per
+        // traveler, written at link-time by api/works/travelers.php, so no
+        // extra join to the travelers table is needed here. Used so the
+        // document can show the actual linked traveler(s) instead of the
+        // "(traveler not yet linked)" placeholder.
+        $linkedTravelers = [];
+        $workSysIdForTravelers = $row['work_sys_id'] ?? $pubWorkSysId;
+        if ($workSysIdForTravelers) {
+            $wStmt = $pdo->prepare("SELECT traveler_sys_ids FROM works WHERE sys_id = ? LIMIT 1");
+            $wStmt->execute([$workSysIdForTravelers]);
+            $wRow = $wStmt->fetch(PDO::FETCH_ASSOC);
+            if ($wRow && !empty($wRow['traveler_sys_ids'])) {
+                $linkedTravelers = json_decode($wRow['traveler_sys_ids'], true) ?: [];
+            }
+        }
+
+        ob_clean();
+        echo json_encode([
+            'status'      => 'success',
+            'booking'     => $booking,
+            'linked_travelers' => $linkedTravelers,
+            // Returned so the PHP page (server-side, before any HTML is
+            // emitted) can embed these for its own authenticated-only save
+            // calls to the existing update_booking action — never exposed
+            // to or used by the public/unauthenticated viewer.
+            'task_sys_id' => $row['task_sys_id'] ?? null,
+            'work_sys_id' => $row['work_sys_id'] ?? null,
+        ]);
+        exit;
+    }
+
+    // suggest_clients_works — powers the "Suggested Clients" / "Suggested
+    // Work" panel on the Add Booking form (the newly-freed right-side
+    // space). Two independent lists, both read-only, GET (same as
+    // list_bookable_works above — must sit before the POST-only gate
+    // below, or a GET call here dies with "Method not allowed"):
+    //   - clients: works.client_info grouped and counted, top 6 by how
+    //     many works that client has — "যাদের কাজ সবচেয়ে বেশি করা হয়"
+    //   - works: the 6 most-recently-created works (same meta_data.
+    //     created_by_date parsing used by list_bookable_works above),
+    //     so the user can jump straight to the newest work.
+    // No session check here on purpose: this mirrors list_bookable_works
+    // (also unauthenticated-tolerant) and only reads works' own public
+    // fields, nothing sensitive.
+    if ($action === 'suggest_clients_works') {
+        $rows = $pdo->query("SELECT sys_id, work_name, client_info, meta_data FROM works")->fetchAll(PDO::FETCH_ASSOC);
+
+        $clientCounts = []; // client_sys_id => ['name'=>, 'count'=>]
+        $worksWithDate = [];
+
+        foreach ($rows as $r) {
+            $clientInfo = $r['client_info'] ? (json_decode($r['client_info'], true) ?: []) : [];
+            $cSysId = $clientInfo['sys_id'] ?? $clientInfo['client_sys_id'] ?? '';
+            $cName  = $clientInfo['name'] ?? $clientInfo['client_name'] ?? '';
+            if ($cSysId !== '') {
+                if (!isset($clientCounts[$cSysId])) {
+                    $clientCounts[$cSysId] = ['sys_id' => $cSysId, 'name' => $cName, 'count' => 0];
+                }
+                $clientCounts[$cSysId]['count']++;
+            }
+
+            $workMeta = $r['meta_data'] ? (json_decode($r['meta_data'], true) ?: []) : [];
+            $createdDateRaw = $workMeta['created_by_date']['date'] ?? '';
+            $ts = 0;
+            if ($createdDateRaw) {
+                $dt = DateTime::createFromFormat('d-m-Y H:i', $createdDateRaw);
+                if ($dt) $ts = $dt->getTimestamp();
+            }
+            $worksWithDate[] = [
+                'work_sys_id' => $r['sys_id'],
+                'work_name'   => $r['work_name'] ?? '',
+                'client_name' => $cName,
+                'client_sys_id' => $cSysId,
+                '_ts'         => $ts,
+            ];
+        }
+
+        usort($clientCounts, function ($a, $b) { return $b['count'] <=> $a['count']; });
+        $topClients = array_slice(array_values($clientCounts), 0, 6);
+
+        usort($worksWithDate, function ($a, $b) { return $b['_ts'] <=> $a['_ts']; });
+        $recentWorks = array_slice($worksWithDate, 0, 6);
+        foreach ($recentWorks as &$w) { unset($w['_ts']); }
+        unset($w);
+
+        ob_clean();
+        echo json_encode(['status' => 'success', 'clients' => $topClients, 'works' => $recentWorks]);
+        exit;
+    }
+
+    // ════════════════════════════════════════════════════════
     // POST — all write actions
     // ════════════════════════════════════════════════════════
     if ($method !== 'POST') throw new Exception('Method not allowed');
+
+    // preview_extract_booking_file runs BEFORE the task_sys_id/work_sys_id
+    // gate below on purpose — it's called from the "Add Booking" standalone
+    // flow (booking-air-ticket.php) at the point where no Work exists yet
+    // at all, same as it already runs for a normal new (unsaved) booking
+    // inside an existing Work's Booking tab. No DB write here either way —
+    // it only extracts and returns data; the caller decides what to do
+    // with it (keep it in localStorage until a Work is ready, in this
+    // flow's case).
+    if ($action === 'preview_extract_booking_file') {
+        $kind = $_POST['kind'] ?? 'booking_copy'; // booking_copy | client_conversation
+        if (!in_array($kind, ['booking_copy', 'client_conversation'], true)) {
+            throw new Exception('Invalid kind');
+        }
+        if (empty($_FILES['file'])) throw new Exception('No file uploaded');
+
+        require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+
+        $saved     = previewBookingFile(['php_file' => $_FILES['file']]);
+        $tempLocal = $saved['_temp_local'];
+        $mimeType  = $saved['mime_type'];
+
+        $extractedData = null;
+        $transcript     = null;
+        try {
+            $isImage = str_starts_with($mimeType, 'image/');
+            $isPdf   = $mimeType === 'application/pdf';
+            $isAudio = str_starts_with($mimeType, 'audio/');
+
+            if ($kind === 'booking_copy' && ($isImage || $isPdf)) {
+                $extractedData = geminiCallWithFile($tempLocal, $mimeType, _bookingCopyPrompt(), 8192);
+            } elseif ($kind === 'client_conversation') {
+                $pendingDataRaw = $_POST['pending_booking_data'] ?? '';
+                $pendingData    = $pendingDataRaw !== '' ? json_decode($pendingDataRaw, true) : null;
+                $hasPendingData = is_array($pendingData) && (
+                    !empty($pendingData['pnr']) || !empty($pendingData['airline']) || !empty($pendingData['segments'])
+                );
+
+                if ($hasPendingData) {
+                    $currentDataJson = json_encode([
+                        'pnr'           => $pendingData['pnr']           ?? '',
+                        'airline'       => $pendingData['airline']       ?? '',
+                        'segments'      => $pendingData['segments']      ?? [],
+                        'total_payable' => $pendingData['total_payable'] ?? 0,
+                    ], JSON_UNESCAPED_UNICODE);
+
+                    if ($isAudio) {
+                        $convPrompt = "This audio is a recorded conversation between a travel agent and a client about a flight booking. "
+                            . "First, transcribe the audio faithfully. Then compare what was discussed against this booking's current (not-yet-saved) data and return ONLY valid JSON:\n"
+                            . "{\n  \"transcript\": \"\",\n  \"matches_booking\": true,\n  \"discrepancies\": [\"short description of each mismatch, if any\"]\n}\n\n"
+                            . "Current booking data:\n" . $currentDataJson;
+                    } else {
+                        $convPrompt = "This is a screenshot of a conversation with a client about a flight booking. "
+                            . "Read the conversation and compare it against this booking's current (not-yet-saved) data. Return ONLY valid JSON:\n"
+                            . "{\n  \"transcript\": \"(the conversation text as read)\",\n  \"matches_booking\": true,\n  \"discrepancies\": [\"short description of each mismatch, if any\"]\n}\n\n"
+                            . "Current booking data:\n" . $currentDataJson;
+                    }
+                } else {
+                    $convPrompt = "This is a recorded conversation (or a screenshot of a text conversation) between a travel agent and a client about a flight booking. "
+                        . "Transcribe or read it faithfully and return ONLY valid JSON:\n"
+                        . "{\n  \"transcript\": \"\"\n}";
+                }
+
+                if ($isAudio || $isImage || $isPdf) {
+                    $result = geminiCallWithFile($tempLocal, $mimeType, $convPrompt, 4092);
+                    if (is_array($result)) {
+                        $transcript    = $result['transcript'] ?? null;
+                        $extractedData = $result;
+                    }
+                }
+            }
+        } catch (Exception $aiErr) {
+            error_log('[preview_extract_booking_file AI] ' . $aiErr->getMessage());
+        }
+
+        ob_clean();
+        echo json_encode([
+            'status'         => 'success',
+            'temp_token'     => $saved['temp_token'],
+            'file_name'      => $saved['name'],
+            'mime_type'      => $mimeType,
+            'kind'           => $kind,
+            'extracted'      => $extractedData !== null,
+            'extracted_data' => $extractedData,
+            'transcript'     => $transcript,
+        ]);
+        exit;
+    }
+
+    // verify_client_copy — re-run the client-copy vs. current-form-data AI
+    // comparison on an already-uploaded pending file (no re-upload needed),
+    // using THIS moment's form fields. Runs before the work_sys_id gate for
+    // the same reason preview_extract_booking_file does: the standalone Add
+    // Booking flow has no Work yet when this is called.
+    if ($action === 'verify_client_copy') {
+        $token = (string)($body['temp_token'] ?? '');
+        if ($token === '') throw new Exception('No temp_token given');
+
+        require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+        $tempLocal = findPendingBookingTempFile($token);
+        if (!$tempLocal) throw new Exception('ফাইলটি আর পাওয়া যাচ্ছে না — আবার আপলোড করুন।');
+
+        $mimeType = (string)($body['mime_type'] ?? 'application/octet-stream');
+        $pending  = is_array($body['pending_booking_data'] ?? null) ? $body['pending_booking_data'] : [];
+        $currentDataJson = json_encode([
+            'pnr'           => $pending['pnr']           ?? '',
+            'airline'       => $pending['airline']       ?? '',
+            'segments'      => $pending['segments']      ?? [],
+            'total_payable' => $pending['total_payable']  ?? 0,
+        ], JSON_UNESCAPED_UNICODE);
+
+        $isAudio = str_starts_with($mimeType, 'audio/');
+        $isImage = str_starts_with($mimeType, 'image/');
+        $isPdf   = $mimeType === 'application/pdf';
+
+        $convPrompt = ($isAudio
+            ? "This audio is a recorded conversation between a travel agent and a client about a flight booking. "
+              . "First, transcribe the audio faithfully. Then compare what was discussed against this booking's current data and return ONLY valid JSON:\n"
+            : "This is a screenshot of a conversation with a client about a flight booking. "
+              . "Read the conversation and compare it against this booking's current data. Return ONLY valid JSON:\n")
+            . "{\n  \"transcript\": \"\",\n  \"matches_booking\": true,\n  \"discrepancies\": [\"short description of each mismatch, if any\"]\n}\n\n"
+            . "Current booking data:\n" . $currentDataJson;
+
+        $result = null;
+        if ($isAudio || $isImage || $isPdf) {
+            try {
+                $result = geminiCallWithFile($tempLocal, $mimeType, $convPrompt, 4092);
+            } catch (Exception $aiErr) {
+                error_log('[verify_client_copy AI] ' . $aiErr->getMessage());
+                throw new Exception('AI ভেরিফিকেশন করা যায়নি।');
+            }
+        }
+
+        ob_clean();
+        echo json_encode(['status' => 'success', 'result' => $result ?: []]);
+        exit;
+    }
+
+    // suggest_work_titles — Add Booking standalone flow (no work_sys_id
+    // yet): generates 2-3 short Work-title suggestions from the already-
+    // extracted booking data (client name, airline, route, PNR), so the
+    // user can click one instead of typing from scratch, but can still
+    // edit the chosen/typed title freely afterward. Read-only, no DB write.
+    if ($action === 'suggest_work_titles') {
+        $clientName = trim((string)($body['client_name'] ?? ''));
+        $airline    = trim((string)($body['airline'] ?? ''));
+        $pnr        = trim((string)($body['pnr'] ?? ''));
+        $segments   = is_array($body['segments'] ?? null) ? $body['segments'] : [];
+
+        $routeBits = [];
+        foreach ($segments as $s) {
+            if (!empty($s['route'])) $routeBits[] = $s['route'];
+        }
+        $routeSummary = $routeBits ? implode(' / ', array_slice(array_unique($routeBits), 0, 3)) : '';
+
+        $context = "Client name: {$clientName}\nAirline: {$airline}\nPNR: {$pnr}\nRoute(s): {$routeSummary}";
+
+        $titles = [];
+        try {
+            $result = geminiJSON(
+                'You generate short, professional Work titles for a travel agency\'s internal system. '
+                . 'A Work title should be concise (under 8 words), clearly identify the client and the trip, '
+                . 'and read naturally for office use — e.g. "Rahim - Dhaka to Jeddah (Umrah)" or "Ariq Mansur - DAC-DXB Air Ticket". '
+                . 'Return ONLY valid JSON: {"titles": ["", "", ""]} — exactly 3 distinct short title suggestions, no extra commentary.',
+                $context,
+                400
+            );
+            if (is_array($result) && !empty($result['titles']) && is_array($result['titles'])) {
+                $titles = array_values(array_filter(array_map('strval', $result['titles'])));
+            }
+        } catch (Exception $aiErr) {
+            error_log('[suggest_work_titles AI] ' . $aiErr->getMessage());
+        }
+
+        ob_clean();
+        echo json_encode(['status' => 'success', 'titles' => $titles]);
+        exit;
+    }
+
+    // match_booking_travelers_pool — same org-wide pool-matching logic as
+    // match_booking_travelers below, but usable with NO work_sys_id (the
+    // Add Booking standalone flow calls this before any Work exists, just
+    // to tell the user "this traveler already exists in the system" — a
+    // check-only read, never a link/write). The real match_booking_travelers
+    // action (further below) still requires work_sys_id, unchanged, since
+    // it also reports per-work linked/conflict status that has no meaning
+    // without a work.
+    if ($action === 'match_booking_travelers_pool') {
+        $passengers = is_array($body['passengers'] ?? null) ? $body['passengers'] : [];
+
+        $normName = function ($s) {
+            $s = mb_strtolower(trim((string)$s));
+            $s = preg_replace('/[^a-z0-9\s]/u', '', $s);
+            return preg_replace('/\s+/', ' ', $s);
+        };
+        $normPp = function ($s) { return strtoupper(trim((string)$s)); };
+
+        $allT = $pdo->query("SELECT sys_id, name, passport_info FROM travelers")->fetchAll(PDO::FETCH_ASSOC);
+        $pool = [];
+        foreach ($allT as $t) {
+            $pInfo = [];
+            if (!empty($t['passport_info'])) {
+                $decoded = json_decode($t['passport_info'], true);
+                if (is_array($decoded)) {
+                    $pInfo = isset($decoded[0]) && is_array($decoded[0]) ? ($decoded[0]['bio_info'] ?? $decoded[0]) : $decoded;
+                }
+            }
+            $pool[] = [
+                'sys_id'      => $t['sys_id'],
+                'name'        => $t['name'],
+                'passport_no' => $pInfo['passport_no'] ?? $pInfo['passport_number'] ?? '',
+            ];
+        }
+
+        $results = [];
+        foreach ($passengers as $p) {
+            $pName = $p['name'] ?? trim(($p['given_name'] ?? '') . ' ' . ($p['surname'] ?? ''));
+            $pPp   = $p['passport_no'] ?? '';
+            $match = null;
+
+            if ($pPp !== '') {
+                foreach ($pool as $t) {
+                    if ($t['passport_no'] !== '' && $normPp($t['passport_no']) === $normPp($pPp)) { $match = $t; break; }
+                }
+            }
+            if (!$match && $pName !== '') {
+                foreach ($pool as $t) {
+                    if ($normName($t['name']) === $normName($pName)) { $match = $t; break; }
+                }
+            }
+
+            $results[] = $match
+                ? ['extracted' => $p, 'exists' => true,  'traveler_sys_id' => $match['sys_id'], 'traveler_name' => $match['name']]
+                : ['extracted' => $p, 'exists' => false, 'traveler_sys_id' => null,              'traveler_name' => null];
+        }
+
+        ob_clean();
+        echo json_encode(['status' => 'success', 'results' => $results]);
+        exit;
+    }
 
     $taskSysId = $body['task_sys_id'] ?? $_POST['task_sys_id'] ?? '';
     $workSysId = $body['work_sys_id'] ?? $_POST['work_sys_id'] ?? '';
@@ -398,6 +1009,7 @@ try {
                 'status'          => 'draft',
                 'created_at'      => date('d-m-Y H:i'),
                 'created_by'      => $userName,
+                'created_by_id'   => $userId,
             ];
 
             $quotations[] = $newQ;
@@ -574,7 +1186,18 @@ try {
                 'type'             => $sourceQ['type']          ?? 'gds',
                 'title'            => $sourceQ['title']         ?? '',
                 'airline'          => $sourceQ['airline']       ?? '',
+                'airline_code'     => $sourceQ['airline_code']  ?? '',
+                'airline_ref'      => $sourceQ['airline_ref']   ?? '',
                 'pnr'              => '',                        // booking এ fill করবে
+                'baggage_pieces'    => $sourceQ['baggage_pieces']    ?? 0,
+                'baggage_kg'        => $sourceQ['baggage_kg']        ?? 0,
+                'cabin'             => $sourceQ['cabin']             ?? '',
+                'duration'          => $sourceQ['duration']          ?? '',
+                'aircraft'          => $sourceQ['aircraft']          ?? '',
+                'departure_terminal'=> $sourceQ['departure_terminal'] ?? '',
+                'arrival_terminal'  => $sourceQ['arrival_terminal']   ?? '',
+                'meal'              => $sourceQ['meal']              ?? '',
+                'seat'              => $sourceQ['seat']              ?? '',
                 'ticket_nos'       => [],
                 'segments_json'    => $sourceQ['segments_json'] ?? [],
                 'pax'              => $sourceQ['pax']           ?? [],
@@ -594,6 +1217,7 @@ try {
                 'status'           => 'tentative',
                 'created_at'       => date('d-m-Y H:i'),
                 'created_by'       => $userName,
+                'created_by_id'    => $userId,
             ];
 
             $bookings[] = $newB;
@@ -624,7 +1248,18 @@ try {
                 'type'             => $body['type']             ?? 'gds',
                 'title'            => $body['title']            ?? '',
                 'airline'          => $body['airline']          ?? '',
+                'airline_code'     => $body['airline_code']     ?? '',
+                'airline_ref'      => $body['airline_ref']      ?? '',
                 'pnr'              => $body['pnr']              ?? '',
+                'baggage_pieces'    => $body['baggage_pieces']    ?? 0,
+                'baggage_kg'        => $body['baggage_kg']        ?? 0,
+                'cabin'             => $body['cabin']             ?? '',
+                'duration'          => $body['duration']          ?? '',
+                'aircraft'          => $body['aircraft']          ?? '',
+                'departure_terminal'=> $body['departure_terminal'] ?? '',
+                'arrival_terminal'  => $body['arrival_terminal']   ?? '',
+                'meal'              => $body['meal']              ?? '',
+                'seat'              => $body['seat']              ?? '',
                 'ticket_nos'       => $body['ticket_nos']       ?? [],
                 'segments_json'    => $body['segments_json']    ?? [],
                 'pax'              => $body['pax']              ?? [],
@@ -638,6 +1273,7 @@ try {
                 'status'           => 'tentative',
                 'created_at'       => date('d-m-Y H:i'),
                 'created_by'       => $userName,
+                'created_by_id'    => $userId,
             ];
 
             // Booking থেকে সরাসরি করলে quotation তেও draft entry রাখো
@@ -653,7 +1289,59 @@ try {
                 $newB['quotation_sys_id'] = $mirrorQ['sys_id'];
             }
 
+            // ── Attach any pending preview-upload files ───────────────
+            // Booking Copy / Client Verification files uploaded while this
+            // was still a "New" (unsaved) form go through
+            // preview_extract_booking_file first (temp storage only, no
+            // booking_sys_id yet). Now that $newB['sys_id'] finally exists,
+            // move each pending file into its real SMB folder.
+            //
+            // IMPORTANT: $newB itself is pushed onto $bookings FIRST (below)
+            // — a prior version of this code attached pending files to
+            // $bookings[count($bookings)-1] before $newB was ever appended,
+            // which silently attached the file to whatever the LAST
+            // EXISTING booking happened to be (and $newB's own pnr/airline/
+            // segments/fares were never saved at all, since $bookings never
+            // contained $newB when _saveRow() ran).
             $bookings[] = $newB;
+
+            $pendingAttachments = is_array($body['pending_attachments'] ?? null) ? $body['pending_attachments'] : [];
+            if ($pendingAttachments) {
+                require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+                $copyCount = 0;
+                $convCount = 0;
+                foreach ($pendingAttachments as $pa) {
+                    $token = $pa['temp_token'] ?? '';
+                    $kind  = ($pa['kind'] ?? 'booking_copy') === 'client_conversation' ? 'client_conversation' : 'booking_copy';
+                    $tempLocal = findPendingBookingTempFile($token);
+                    if (!$tempLocal) continue; // already consumed / expired — skip silently
+
+                    try {
+                        $existingCt = $kind === 'booking_copy' ? $copyCount : $convCount;
+                        $entry = attachPendingBookingFile($pdo, [
+                            'work_sys_id'    => $row['work_sys_id'] ?? $workSysId,
+                            'service_slug'   => 'air_ticket',
+                            'booking_sys_id' => $newB['sys_id'],
+                            'kind'           => $kind,
+                            'existing_count' => $existingCt,
+                            'uploaded_by'    => $userName,
+                            'temp_local'     => $tempLocal,
+                            'original_name'  => $pa['name']      ?? basename($tempLocal),
+                            'mime_type'      => $pa['mime_type'] ?? 'application/octet-stream',
+                        ]);
+                        if (isset($pa['extracted_data'])) $entry['extracted_data'] = $pa['extracted_data'];
+                        if (isset($pa['transcript']))     $entry['transcript']     = $pa['transcript'];
+
+                        $filesKey = $kind === 'booking_copy' ? 'files_json' : 'conversation_files_json';
+                        // $newB is now the LAST element of $bookings (just pushed above) —
+                        // this is the correct, intentional use of count()-1.
+                        $bookings[count($bookings) - 1][$filesKey][] = $entry;
+                        if ($kind === 'booking_copy') $copyCount++; else $convCount++;
+                    } catch (Exception $attachErr) {
+                        error_log('[save_booking pending attach] ' . $attachErr->getMessage());
+                    }
+                }
+            }
 
             $existingMeta = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
             _saveRow($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $row['at_confirmation'] ?: null, $existingMeta, $userName, $byWork);
@@ -693,8 +1381,104 @@ try {
                     if (isset($body['pnr']))           $b['pnr']           = $body['pnr'];
                     if (isset($body['ticket_nos']))    $b['ticket_nos']    = $body['ticket_nos'];
                     if (isset($body['airline']))       $b['airline']       = $body['airline'];
+                    if (isset($body['airline_code']))  $b['airline_code']  = $body['airline_code'];
+                    if (isset($body['airline_ref']))   $b['airline_ref']   = $body['airline_ref'];
+                    // In-place "Issued By" edit — an explicit override here
+                    // takes priority over the "TravHub-XXXX" code derived
+                    // from created_by_id (see booking-air-ticket.php's
+                    // mapBookingToTicketData). Still never the raw staff
+                    // name unless someone types it in themselves.
+                    if (isset($body['issued_by']))     $b['issued_by']     = $body['issued_by'];
+                    // baggage_pieces/baggage_kg sent directly (the Booking
+                    // form stage) take priority; a legacy/in-place-edit
+                    // 'baggage' combined string (from the rendered
+                    // ticket's editable Baggage field) is parsed back into
+                    // the two numeric fields instead — see
+                    // _parseBaggageString() above.
+                    if (isset($body['baggage_pieces']))     $b['baggage_pieces']     = $body['baggage_pieces'];
+                    if (isset($body['baggage_kg']))         $b['baggage_kg']         = $body['baggage_kg'];
+                    if (isset($body['baggage']) && !isset($body['baggage_pieces']) && !isset($body['baggage_kg'])) {
+                        $parsedBag = _parseBaggageString((string)$body['baggage']);
+                        $b['baggage_pieces'] = $parsedBag['baggage_pieces'];
+                        $b['baggage_kg']     = $parsedBag['baggage_kg'];
+                    }
+                    if (isset($body['cabin']))              $b['cabin']              = $body['cabin'];
+                    if (isset($body['duration']))           $b['duration']           = $body['duration'];
+                    if (isset($body['aircraft']))           $b['aircraft']           = $body['aircraft'];
+                    if (isset($body['departure_terminal'])) $b['departure_terminal'] = $body['departure_terminal'];
+                    if (isset($body['arrival_terminal']))   $b['arrival_terminal']   = $body['arrival_terminal'];
+                    if (isset($body['meal']))               $b['meal']               = $body['meal'];
+                    if (isset($body['seat']))               $b['seat']               = $body['seat'];
+                    // Pricing-summary show/hide toggle on booking-air-ticket.php —
+                    // persisted here so a public/unauthenticated viewer always sees
+                    // whatever state an authenticated user last saved (see that
+                    // page's own save handler for the auth gate on who may set this).
+                    if (isset($body['pricing_visible']))    $b['pricing_visible']    = (bool)$body['pricing_visible'];
+                    // Editable Important Notices (defaults to the template's
+                    // DEFAULT_NOTES when absent — see booking-air-ticket.php).
+                    if (isset($body['important_notices']) && is_array($body['important_notices'])) {
+                        $b['important_notices'] = $body['important_notices'];
+                    }
                     if (isset($body['segments_json'])) $b['segments_json'] = $body['segments_json'];
+                    // In-place per-segment edits from the rendered document
+                    // (editableSpan() on flight number + departure/arrival
+                    // time in segmentCard(), see collectSegmentEdits()
+                    // client-side). Route codes and dates are deliberately
+                    // NOT editable there (confirmed requirement), so this
+                    // only ever writes into segments_json's own 'flight',
+                    // 'departure', 'arrival' keys — by flat position, same
+                    // order the renderer walks all journeys' segments in.
+                    // dep_time/arr_time arrive as "HH:MM" (the on-screen
+                    // display format) and are stored back as "HHMM" to
+                    // match this schema's existing departure/arrival shape.
+                    if (isset($body['segments']) && is_array($body['segments'])) {
+                        $existingSegs = is_array($b['segments_json'] ?? null) ? $b['segments_json'] : [];
+                        foreach ($body['segments'] as $i => $edit) {
+                            if (!isset($existingSegs[$i])) continue;
+                            if (array_key_exists('flight_no', $edit) && trim((string)$edit['flight_no']) !== '') {
+                                $existingSegs[$i]['flight'] = $edit['flight_no'];
+                            }
+                            foreach (['dep_time' => 'departure', 'arr_time' => 'arrival'] as $editKey => $segKey) {
+                                if (!array_key_exists($editKey, $edit)) continue;
+                                $digits = preg_replace('/\D/', '', (string)$edit[$editKey]);
+                                if ($digits !== '') $existingSegs[$i][$segKey] = $digits;
+                            }
+                            // Flight date — kept as whatever text the user
+                            // typed (same DDMMM-style free text the
+                            // extraction already stores in seg['date'],
+                            // e.g. "05DEC"), not reformatted/validated here.
+                            if (array_key_exists('date', $edit) && trim((string)$edit['date']) !== '') {
+                                $existingSegs[$i]['date'] = trim((string)$edit['date']);
+                            }
+                        }
+                        $b['segments_json'] = $existingSegs;
+                    }
                     if (isset($body['pax']))           $b['pax']           = $body['pax'];
+                    // In-place passenger edits from booking-air-ticket.php's
+                    // editable document rows (editableSpan()/paxRow(), see
+                    // collectPassengerEdits() client-side). A passenger row
+                    // backed by a REAL linked traveler (works.traveler_sys_ids)
+                    // renders name/passport read-only there, so this never
+                    // overwrites that source of truth — it only ever merges
+                    // into the booking's own $b['pax'] fare-bucket/placeholder
+                    // rows, by position.
+                    if (isset($body['passengers']) && is_array($body['passengers'])) {
+                        $existingPax = is_array($b['pax'] ?? null) ? $b['pax'] : [];
+                        $mergedPax = [];
+                        foreach ($body['passengers'] as $i => $edit) {
+                            $row2 = $existingPax[$i] ?? [];
+                            if (array_key_exists('name', $edit) && trim((string)$edit['name']) !== '') {
+                                $row2['name'] = $edit['name'];
+                            }
+                            if (array_key_exists('type', $edit))      $row2['type']      = $edit['type'];
+                            if (array_key_exists('ticket_no', $edit)) $row2['ticket_no'] = $edit['ticket_no'];
+                            if (array_key_exists('passport', $edit) && trim((string)$edit['passport']) !== '') {
+                                $row2['passport'] = $edit['passport'];
+                            }
+                            $mergedPax[] = $row2;
+                        }
+                        if ($mergedPax) $b['pax'] = $mergedPax;
+                    }
                     if (isset($body['pricing_json']))  $b['pricing_json']  = $body['pricing_json'];
                     if (isset($body['raw_input']))      $b['raw_input']      = $body['raw_input'];
                     if (isset($body['copy_text']))      $b['copy_text']      = $body['copy_text'];
@@ -1341,7 +2125,7 @@ try {
                         SELECT t.work_sys_id,
                                JSON_UNQUOTE(JSON_EXTRACT(w.client_info, '$.sys_id')) AS client_sys_id,
                                JSON_UNQUOTE(JSON_EXTRACT(w.client_info, '$.name'))   AS client_name
-                        FROM tasks t JOIN works w ON w.sys_id = t.work_sys_id
+                        FROM tasks t JOIN works w ON w.sys_id COLLATE utf8mb4_unicode_ci = t.work_sys_id COLLATE utf8mb4_unicode_ci
                         WHERE t.sys_id = ? LIMIT 1
                     ");
                     $tStmt->execute([$taskSysId]);
@@ -1374,6 +2158,445 @@ try {
 
             ob_clean();
             echo json_encode(['status' => 'success']);
+            break;
+        }
+
+        // ── UPLOAD BOOKING FILE ────────────────────────────────
+        // Two kinds, both stored under the same booking's files_json:
+        //   kind=booking_copy        — airline-issued booking PDF/image.
+        //                               Always runs Gemini extraction, and
+        //                               if the booking already has data,
+        //                               compares extracted vs existing and
+        //                               returns a mismatch list instead of
+        //                               silently overwriting anything.
+        //   kind=client_conversation — screenshot/image OR voice recording
+        //                               of the client conversation. Voice
+        //                               is transcribed via Gemini first;
+        //                               then (image or transcript) is
+        //                               compared against the booking data
+        //                               the same way, to confirm the
+        //                               conversation matches what was
+        //                               booked.
+        // ── PREVIEW-EXTRACT BOOKING FILE (no booking_sys_id yet) ──
+        // Used by the Booking tab's "New" (unsaved) form. The user hasn't
+        // clicked Save Booking yet, so there's nothing to attach the file
+        // to. We stash the upload in local temp storage (NOT SMB — see
+        // previewBookingFile() in confirmation_file_upload.php), run the
+        // same Gemini extraction/comparison the saved-booking flow uses,
+        // and return the result plus a temp_token. The client populates
+        // the form from extracted_data and remembers the temp_token; once
+        // Save Booking actually runs, save_booking attaches every pending
+        // token's file into its real SMB folder (see 'pending_attachments'
+        // handling inside the 'save_booking' case below).
+        // ── Reconcile Booking Copy-extracted passengers against travelers ──
+        // Given the passenger list extracted from a Booking Copy (name,
+        // given_name, surname, passport_no, dob) and a work_sys_id, matches
+        // each passenger against:
+        //   1. The org-wide `travelers` table (primary key: passport_no;
+        //      fallback: fuzzy name match) → tells us if the person exists
+        //      anywhere in the system at all.
+        //   2. The work's own traveler_sys_ids (works.traveler_sys_ids) →
+        //      tells us if they're already linked to THIS booking/work.
+        // Returns a status per extracted passenger: 'matched' (exists in
+        // travelers AND linked to this work), 'found_not_linked' (exists in
+        // travelers but not linked to this work yet), or 'new' (no match in
+        // travelers at all). The frontend shows this as a review modal
+        // before/at Save Booking.
+        case 'match_booking_travelers': {
+            $workSysId  = $body['work_sys_id'] ?? $_POST['work_sys_id'] ?? '';
+            $passengers = is_array($body['passengers'] ?? null) ? $body['passengers'] : [];
+            if (!$workSysId) throw new Exception('work_sys_id is required');
+
+            $normName = function ($s) {
+                $s = mb_strtolower(trim((string)$s));
+                $s = preg_replace('/[^a-z0-9\s]/u', '', $s);
+                return preg_replace('/\s+/', ' ', $s);
+            };
+            $normPp = function ($s) { return strtoupper(trim((string)$s)); };
+
+            // ── Pull every traveler in the org, plus which ones are
+            //    already linked to this specific work ──
+            $allT = $pdo->query("SELECT sys_id, name, passport_info FROM travelers")->fetchAll(PDO::FETCH_ASSOC);
+            $pool = [];
+            foreach ($allT as $t) {
+                $pInfo = [];
+                if (!empty($t['passport_info'])) {
+                    $decoded = json_decode($t['passport_info'], true);
+                    // passport_info can be an array-of-pages (see
+                    // api/works/travelers.php) or a flat object — handle both
+                    if (is_array($decoded)) {
+                        $pInfo = isset($decoded[0]) && is_array($decoded[0]) ? ($decoded[0]['bio_info'] ?? $decoded[0]) : $decoded;
+                    }
+                }
+                $pool[] = [
+                    'sys_id'      => $t['sys_id'],
+                    'name'        => $t['name'],
+                    'passport_no' => $pInfo['passport_no'] ?? $pInfo['passport_number'] ?? '',
+                ];
+            }
+
+            $wStmt = $pdo->prepare("SELECT traveler_sys_ids FROM works WHERE sys_id = ? LIMIT 1");
+            $wStmt->execute([$workSysId]);
+            $wRow = $wStmt->fetch(PDO::FETCH_ASSOC);
+            if ($wRow === false) throw new Exception('Work not found');
+            $linkedRefs = json_decode($wRow['traveler_sys_ids'] ?? '[]', true) ?: [];
+            $linkedIds  = array_column(array_map(fn($r) => is_array($r) ? $r : ['traveler_sys_id' => $r], $linkedRefs), 'traveler_sys_id');
+
+            $results = [];
+            foreach ($passengers as $p) {
+                $pName = $p['name'] ?? trim(($p['given_name'] ?? '') . ' ' . ($p['surname'] ?? ''));
+                $pPp   = $p['passport_no'] ?? '';
+                $match = null;
+
+                if ($pPp !== '') {
+                    foreach ($pool as $t) {
+                        if ($t['passport_no'] !== '' && $normPp($t['passport_no']) === $normPp($pPp)) { $match = $t; break; }
+                    }
+                }
+                if (!$match && $pName !== '') {
+                    foreach ($pool as $t) {
+                        if ($normName($t['name']) === $normName($pName)) { $match = $t; break; }
+                    }
+                }
+
+                if ($match) {
+                    $status = in_array($match['sys_id'], $linkedIds, true) ? 'matched' : 'found_not_linked';
+                    $results[] = [
+                        'extracted'       => $p,
+                        'status'          => $status,
+                        'traveler_sys_id' => $match['sys_id'],
+                        'traveler_name'   => $match['name'],
+                    ];
+                } else {
+                    $results[] = ['extracted' => $p, 'status' => 'new', 'traveler_sys_id' => null, 'traveler_name' => null];
+                }
+            }
+
+            // ── Conflict check (confirmed requirement) ──────────────────
+            // A traveler can already be linked to this work from an earlier
+            // stage (e.g. assigned when the Work itself was created), well
+            // before any Booking Copy is ever uploaded here. If the Booking
+            // Copy's passenger name doesn't match that already-linked
+            // traveler at all (not even a partial/fuzzy hit), the old
+            // matching logic above just reports the extracted passenger as
+            // "new" — nothing ever told the user that a DIFFERENT person
+            // was already on this booking. Surface that explicitly: any
+            // already-linked traveler whose sys_id never appeared as a
+            // match for ANY extracted passenger is a conflict candidate —
+            // the Booking Copy says one person, the work already has
+            // another, and the user must say which one to keep.
+            $matchedSysIds = array_filter(array_column($results, 'traveler_sys_id'));
+            $conflicts = [];
+            foreach ($pool as $t) {
+                if (in_array($t['sys_id'], $linkedIds, true) && !in_array($t['sys_id'], $matchedSysIds, true)) {
+                    $conflicts[] = ['traveler_sys_id' => $t['sys_id'], 'traveler_name' => $t['name']];
+                }
+            }
+
+            ob_clean();
+            echo json_encode(['status' => 'success', 'results' => $results, 'conflicts' => $conflicts]);
+            break;
+        }
+
+        case 'upload_booking_file': {
+            $bookingSysId = $_POST['booking_sys_id'] ?? '';
+            $kind         = $_POST['kind'] ?? 'booking_copy'; // booking_copy | client_conversation
+            if (!$bookingSysId) throw new Exception('booking_sys_id is required');
+            if (!in_array($kind, ['booking_copy', 'client_conversation'], true)) {
+                throw new Exception('Invalid kind');
+            }
+            if (empty($_FILES['file'])) throw new Exception('No file uploaded');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Air ticket record not found');
+
+            $bookings = is_array($row['at_bookings']) ? $row['at_bookings'] : [];
+            $bIdx = null;
+            foreach ($bookings as $i => $b) {
+                if (($b['sys_id'] ?? '') === $bookingSysId) { $bIdx = $i; break; }
+            }
+            if ($bIdx === null) throw new Exception("Booking '{$bookingSysId}' not found");
+
+            require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+
+            $filesKey      = $kind === 'booking_copy' ? 'files_json' : 'conversation_files_json';
+            $existingFiles = $bookings[$bIdx][$filesKey] ?? [];
+            $saved = uploadBookingFile($pdo, [
+                'work_sys_id'    => $row['work_sys_id'] ?? $workSysId,
+                'service_slug'   => 'air_ticket',
+                'booking_sys_id' => $bookingSysId,
+                'kind'           => $kind,
+                'existing_count' => count($existingFiles),
+                'uploaded_by'    => $userName,
+                'php_file'       => $_FILES['file'],
+            ]);
+            $tempLocal = $saved['_temp_local'];
+            $mimeType  = $saved['mime_type'];
+
+            // ── AI extraction / transcription (before temp file delete) ──
+            $extractedData = null;
+            $transcript     = null;
+            try {
+                $isImage = str_starts_with($mimeType, 'image/');
+                $isPdf   = $mimeType === 'application/pdf';
+                $isAudio = str_starts_with($mimeType, 'audio/');
+
+                if ($kind === 'booking_copy' && ($isImage || $isPdf)) {
+                    $extractedData = geminiCallWithFile($tempLocal, $mimeType, _bookingCopyPrompt(), 8192);
+                } elseif ($kind === 'client_conversation') {
+                    if ($isAudio) {
+                        // Transcribe, then ask Gemini to compare the transcript
+                        // against the booking's current data in one pass.
+                        $bk = $bookings[$bIdx];
+                        $convPrompt = "This audio is a recorded conversation between a travel agent and a client about a flight booking. "
+                            . "First, transcribe the audio faithfully. Then compare what was discussed against this booking's current recorded data and return ONLY valid JSON:\n"
+                            . "{\n  \"transcript\": \"\",\n  \"matches_booking\": true,\n  \"discrepancies\": [\"short description of each mismatch, if any\"]\n}\n\n"
+                            . "Current booking data:\n" . json_encode([
+                                'pnr'      => $bk['pnr']     ?? '',
+                                'airline'  => $bk['airline'] ?? '',
+                                'segments' => array_map(fn($s) => $s['route'] ?? '', $bk['segments_json'] ?? []),
+                                'total_payable' => $bk['total_payable'] ?? 0,
+                            ], JSON_UNESCAPED_UNICODE);
+                        $result = geminiCallWithFile($tempLocal, $mimeType, $convPrompt, 4092);
+                        if (is_array($result)) {
+                            $transcript    = $result['transcript'] ?? null;
+                            $extractedData = $result;
+                        }
+                    } elseif ($isImage || $isPdf) {
+                        $bk = $bookings[$bIdx];
+                        $convPrompt = "This is a screenshot of a conversation with a client about a flight booking. "
+                            . "Read the conversation and compare it against this booking's current recorded data. Return ONLY valid JSON:\n"
+                            . "{\n  \"transcript\": \"(the conversation text as read)\",\n  \"matches_booking\": true,\n  \"discrepancies\": [\"short description of each mismatch, if any\"]\n}\n\n"
+                            . "Current booking data:\n" . json_encode([
+                                'pnr'      => $bk['pnr']     ?? '',
+                                'airline'  => $bk['airline'] ?? '',
+                                'segments' => array_map(fn($s) => $s['route'] ?? '', $bk['segments_json'] ?? []),
+                                'total_payable' => $bk['total_payable'] ?? 0,
+                            ], JSON_UNESCAPED_UNICODE);
+                        $result = geminiCallWithFile($tempLocal, $mimeType, $convPrompt, 4092);
+                        if (is_array($result)) {
+                            $transcript    = $result['transcript'] ?? null;
+                            $extractedData = $result;
+                        }
+                    }
+                }
+            } catch (Exception $aiErr) {
+                error_log('[booking upload AI] ' . $aiErr->getMessage());
+            }
+
+            if (file_exists($tempLocal)) unlink($tempLocal);
+
+            // ── Compare vs existing booking data (booking_copy only) ──
+            // An empty booking (no pnr/airline/segments yet) has nothing
+            // to compare against — extracted data should just populate it,
+            // handled client-side once this response comes back.
+            $mismatches = [];
+            if ($kind === 'booking_copy' && is_array($extractedData)) {
+                $bk = $bookings[$bIdx];
+                $hasExistingData = !empty($bk['pnr']) || !empty($bk['airline']) || !empty($bk['segments_json']);
+                if ($hasExistingData) {
+                    $mismatches = _compareBookingData($extractedData, $bk);
+                }
+            }
+
+            $fileEntry = array_merge($saved, [
+                'extracted_data' => $extractedData,
+                'transcript'     => $transcript,
+            ]);
+            unset($fileEntry['_temp_local']);
+
+            $bookings[$bIdx][$filesKey][] = $fileEntry;
+
+            $quotations    = is_array($row['at_quotations'])    ? $row['at_quotations']    : [];
+            $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+            $existingMeta  = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+            _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+
+            ob_clean();
+            echo json_encode([
+                'status'          => 'success',
+                'file_name'       => $saved['file_name'],
+                'smb_token'       => $saved['smb_token'],
+                'kind'            => $kind,
+                'extracted'       => $extractedData !== null,
+                'extracted_data'  => $extractedData,
+                'transcript'      => $transcript,
+                'mismatches'      => $mismatches,
+                'has_existing'    => !empty($bookings[$bIdx]['pnr']) || !empty($bookings[$bIdx]['airline']),
+            ]);
+            break;
+        }
+
+        // ── DELETE BOOKING FILE ────────────────────────────────
+        case 'delete_booking_file': {
+            $bookingSysId = $body['booking_sys_id'] ?? '';
+            $kind         = $body['kind'] ?? 'booking_copy';
+            $fileIndex    = $body['file_index'] ?? null;
+            if (!$bookingSysId) throw new Exception('booking_sys_id is required');
+            if ($fileIndex === null) throw new Exception('file_index is required');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Record not found');
+
+            $bookings = is_array($row['at_bookings']) ? $row['at_bookings'] : [];
+            $bIdx = null;
+            foreach ($bookings as $i => $b) {
+                if (($b['sys_id'] ?? '') === $bookingSysId) { $bIdx = $i; break; }
+            }
+            if ($bIdx === null) throw new Exception('Booking not found');
+
+            $wSysIdForLock = $row['work_sys_id'] ?? $workSysId;
+            if (_atBookingLocked($pdo, $row, $wSysIdForLock, $bookingSysId)) _atLockedResponse();
+
+            $filesKey = $kind === 'booking_copy' ? 'files_json' : 'conversation_files_json';
+            $files    = $bookings[$bIdx][$filesKey] ?? [];
+            $fileIndex = (int)$fileIndex;
+            if (!isset($files[$fileIndex])) throw new Exception('File not found');
+
+            // SMB থেকে delete
+            require_once __DIR__ . '/../../server/smb_upload_handler.php';
+            require_once __DIR__ . '/../../server/safe_folder_name.php';
+            require_once __DIR__ . '/../../server/live_storage.php';
+            try {
+                $fileName = $files[$fileIndex]['file_name'] ?? '';
+                if ($fileName) {
+                    $wStmt = $pdo->prepare("
+                        SELECT JSON_UNQUOTE(JSON_EXTRACT(client_info, '$.sys_id')) AS client_sys_id,
+                               JSON_UNQUOTE(JSON_EXTRACT(client_info, '$.name'))   AS client_name
+                        FROM works WHERE sys_id = ? LIMIT 1
+                    ");
+                    $wStmt->execute([$row['work_sys_id'] ?? $workSysId]);
+                    $wRow = $wStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($wRow) {
+                        $ctx = [
+                            'client_sys_id' => $wRow['client_sys_id'],
+                            'client_name'   => $wRow['client_name'],
+                            'work_sys_id'   => $row['work_sys_id'] ?? $workSysId,
+                            'service_slug'  => 'air_ticket',
+                            'sub_folder'    => 'bookings/' . $bookingSysId . '/' . $kind,
+                        ];
+                        $smbPath = smbBuildPath($ctx) . '/' . $fileName;
+                        $omv = new OMV_SMB_Manager();
+                        $omv->delete_file($smbPath);
+                    }
+                }
+            } catch (Exception $delErr) {
+                error_log('[delete_booking_file SMB] ' . $delErr->getMessage());
+            }
+
+            array_splice($files, $fileIndex, 1);
+            $bookings[$bIdx][$filesKey] = array_values($files);
+
+            $quotations    = is_array($row['at_quotations'])    ? $row['at_quotations']    : [];
+            $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+            $existingMeta  = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+            _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+
+            ob_clean();
+            echo json_encode(['status' => 'success']);
+            break;
+        }
+
+        // ── RESOLVE BOOKING MISMATCHES ─────────────────────────
+        // After upload_booking_file returns mismatches, the user picks
+        // existing vs extracted per field; this applies the chosen values.
+        case 'resolve_booking_file': {
+            $bookingSysId = $body['booking_sys_id'] ?? '';
+            $resolutions  = $body['resolutions'] ?? []; // [{field, value}]
+            if (!$bookingSysId) throw new Exception('booking_sys_id is required');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Record not found');
+
+            $bookings = is_array($row['at_bookings']) ? $row['at_bookings'] : [];
+            $bIdx = null;
+            foreach ($bookings as $i => $b) {
+                if (($b['sys_id'] ?? '') === $bookingSysId) { $bIdx = $i; break; }
+            }
+            if ($bIdx === null) throw new Exception('Booking not found');
+
+            $wSysIdForLock = $row['work_sys_id'] ?? $workSysId;
+            if (_atBookingLocked($pdo, $row, $wSysIdForLock, $bookingSysId)) _atLockedResponse();
+
+            foreach ($resolutions as $r) {
+                $field = $r['field'] ?? '';
+                $value = $r['value'] ?? null;
+                if (!$field) continue;
+                if (in_array($field, [
+                    'pnr', 'airline', 'airline_code', 'airline_ref',
+                    'baggage_pieces', 'baggage_kg', 'cabin', 'duration', 'aircraft',
+                    'departure_terminal', 'arrival_terminal', 'meal', 'seat',
+                ], true)) {
+                    $bookings[$bIdx][$field] = $value;
+                } elseif (in_array($field, ['net_fare', 'payable'], true) && $field === 'net_fare') {
+                    $bookings[$bIdx]['net_fare'] = (float)$value;
+                }
+                // 'segments' and fare-level 'payable' mismatches are informational
+                // only — resolving the raw booking record's segments/pricing_json
+                // in detail needs the full GDS/SOTO form, so the user edits those
+                // directly in the booking form rather than a single scalar swap.
+            }
+
+            $quotations    = is_array($row['at_quotations'])    ? $row['at_quotations']    : [];
+            $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+            $existingMeta  = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+            _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+
+            ob_clean();
+            echo json_encode(['status' => 'success']);
+            break;
+        }
+
+        // ── GET/CREATE BOOKING SHARE LINK ─────────────────────
+        // Called when an authenticated user clicks "Download Booking Copy".
+        // Generates a random share_token the first time (persisted into the
+        // booking's own JSON), then always returns the same public link +
+        // QR code URL for that booking. Same unguessable-link model as
+        // Invoice's public_token (see pay-invoice.php) — no expiry, scoped
+        // to this one booking.
+        case 'get_booking_share_link': {
+            $bookingSysId = $body['booking_sys_id'] ?? '';
+            if (!$bookingSysId) throw new Exception('booking_sys_id is required');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Air ticket record not found');
+
+            $bookings = is_array($row['at_bookings']) ? $row['at_bookings'] : [];
+            $bIdx = null;
+            foreach ($bookings as $i => $b) {
+                if (($b['sys_id'] ?? '') === $bookingSysId) { $bIdx = $i; break; }
+            }
+            if ($bIdx === null) throw new Exception('Booking not found');
+
+            if (empty($bookings[$bIdx]['share_token'])) {
+                $bookings[$bIdx]['share_token'] = bin2hex(random_bytes(16));
+                $quotations    = is_array($row['at_quotations'])    ? $row['at_quotations']    : [];
+                $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+                $existingMeta  = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+                _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+            }
+
+            // Base URL — ippath.txt pattern used elsewhere in this codebase
+            // (umrah-group-public.php, booking-air-ticket.php) instead of a
+            // hardcoded domain. ippath.txt lives at the project root
+            // (/var/www/projects/tmss/ippath.txt); this file is at
+            // api/air-tickets/endpoints.php, so two levels up.
+            $ip_port = @file_get_contents(__DIR__ . '/../../ippath.txt');
+            if (empty($ip_port)) $ip_port = 'http://103.104.219.3:898';
+            $ip_port  = rtrim($ip_port, '/') . '/';
+            // task_sys_id/work_sys_id embedded in the link too — see the
+            // big comment on get_booking_public above for why this is
+            // required (booking_sys_id alone is NOT globally unique).
+            $ctxParam = $byWork ? ('&w=' . urlencode($workSysId)) : ('&t=' . urlencode($taskSysId));
+            $shareUrl = $ip_port . 'pages/booking-air-ticket.php?id=' . urlencode($bookingSysId) . '&token=' . urlencode($bookings[$bIdx]['share_token']) . $ctxParam;
+            $qrCodeUrl  = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' . urlencode($shareUrl);
+
+            ob_clean();
+            echo json_encode([
+                'status'      => 'success',
+                'share_url'   => $shareUrl,
+                'qr_code_url' => $qrCodeUrl,
+            ]);
             break;
         }
 

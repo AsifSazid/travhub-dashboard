@@ -554,11 +554,13 @@ function _openConfirmTaskModal(confId, booking) {
     const old = document.getElementById('atConfirmTaskModal');
     if (old) old.remove();
 
-    // Rich purpose: Client | Airline | Route | PNR | Ticket nos | File summary
+    // Rich purpose: Client | Airline | Route | PNR | File summary
+    // (Ticket numbers aren't included — they don't exist yet at Booking
+    // stage; they only appear once Confirmation records actual issued
+    // tickets.)
     const _clientName  = window._at.cfg?.clientName ?? '';
     const _airline     = booking?.airline ?? '';
     const _pnr         = booking?.pnr     ?? '';
-    const _ticketNos   = (booking?.ticket_nos ?? []).filter(Boolean).join(', ');
     const _route       = (booking?.segments_json ?? []).map(s => s.route).filter(Boolean).join(' / ');
     const _filesSummary= (booking?.files_json ?? []).length
         ? `[${booking.files_json.length} file(s)]` : '';
@@ -568,14 +570,25 @@ function _openConfirmTaskModal(confId, booking) {
         _clientName                 && `Client: ${_clientName}`,
         _route                      && `Route: ${_route}`,
         _pnr                        && `PNR: ${_pnr}`,
-        _ticketNos                  && `Ticket: ${_ticketNos}`,
         _filesSummary,
     ].filter(Boolean);
 
     const suggestedPurpose = purposeParts.length
         ? `Air Ticket — ${purposeParts.join(' | ')}`
         : 'Air Ticket Payment';
-    const suggestedAmount = booking?.total_payable ?? '';
+    // Vendor payment must be the Net fare (vendor's cost), never the client
+    // Payable/total_payable — total_payable already carries the client's
+    // sale-side amount (and markup on top of it in the Client Pricing
+    // section below). Using it here was double-counting the same money
+    // as both the vendor payment AND the client sale entry.
+    // GDS bookings store a dedicated net_fare (gross - commission + govt tax
+    // + IATA charge). SOTO bookings have no separate net/payable split —
+    // their total_payable already IS the vendor cost, with markup applied
+    // only in the Client Pricing section — so total_payable stays correct
+    // there.
+    const suggestedAmount = booking?.type === 'soto'
+        ? (booking?.total_payable ?? '')
+        : (booking?.net_fare ?? booking?.total_payable ?? '');
 
     // ── Client pricing rows (vendor payable + markup = client sale price)
     // Accounting: Sale entry → type='debit', client_id (store.php handles Sales + AR)

@@ -107,6 +107,32 @@ require_once __DIR__ . '/../server/permissions.php';
                     </a>
                 </div>
             </div>
+
+            <!-- Air Ticket Area Accordion -->
+            <div class="accordion-item mt-4" data-accordion="airticket-areas">
+                <button type="button" class="accordion-toggle flex items-center justify-between w-full p-3 text-left rounded-lg text-gray-300 hover:bg-slate-700 transition">
+                    <div class="flex items-center">
+                        <i class="fa-solid fa-plane mr-3"></i>
+                        <span class="font-medium sidebar-text transition-all duration-300">Air Ticket Area</span>
+                    </div>
+                    <i class="fas fa-chevron-down accordion-arrow transition-transform duration-200 sidebar-text"></i>
+                </button>
+
+                <div class="accordion-content ml-7 mt-1 space-y-1 hidden transition-all duration-300">
+                    <a href="booking-air-ticket.php"
+                        class="flex items-center p-3 rounded-lg 
+                       <?= $currentPage == 'booking-air-ticket.php.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fa-solid fa-b mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Booking Copies</span>
+                    </a>
+                    <!-- <a href="create-leads.php"
+                        class="flex items-center p-3 rounded-lg 
+                       <?= $currentPage == 'create-leads.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-circle-plus mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Generate Lead</span>
+                    </a> -->
+                </div>
+            </div>
             
             <!-- Finance Accordion -->
             <div class="accordion-item mt-4" data-accordion="finance">

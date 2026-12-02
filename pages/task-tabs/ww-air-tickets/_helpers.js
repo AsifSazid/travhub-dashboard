@@ -79,10 +79,24 @@ function _gdsTransitTime(prev, curr) {
 
 function _gdsTo12(time) {
     if (!time) return '';
-    const s = String(time).padStart(4,'0');
-    const h = parseInt(s.substring(0,2)), m = s.substring(2,4);
+    // Segment departure/arrival is free-text and in practice entered as
+    // "HH:MM" (e.g. "22:20"), not the raw 4-digit GDS "HHMM" this
+    // function originally assumed — the old HHMM-only parsing produced
+    // broken output like "10::2 PM" for "22:20". Handle both shapes.
+    const str = String(time).trim();
+    let h, m;
+    const colon = str.match(/^(\d{1,2}):(\d{2})$/);
+    if (colon) {
+        h = parseInt(colon[1], 10);
+        m = colon[2];
+    } else {
+        const s = str.padStart(4, '0');
+        h = parseInt(s.substring(0, 2), 10);
+        m = s.substring(2, 4);
+    }
+    if (isNaN(h)) return '';
     const ampm = h >= 12 ? 'PM' : 'AM', h12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
-    return `${String(h12).padStart(2,'0')}:${m} ${ampm}`;
+    return `${String(h12).padStart(2, '0')}:${m} ${ampm}`;
 }
 
 function _gdsNormalizeRoute(v) {

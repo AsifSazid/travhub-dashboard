@@ -67,15 +67,39 @@ function geminiCallWithFile(string $filePath, string $mimeType, string $prompt, 
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
-    if ($code !== 200 || !$raw) return null;
+    if ($code !== 200 || !$raw) {
+        error_log('[geminiCallWithFile] HTTP ' . $code . ($raw ? ' body: ' . substr($raw, 0, 500) : ' (no response)'));
+        return null;
+    }
 
     $body = json_decode($raw, true);
     $text = $body['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    if (!$text) return null;
+    // finishReason "MAX_TOKENS" means the response was cut off mid-generation
+    // (e.g. a long schema with many fields — segments/passengers/baggage/
+    // fares — running out of maxOutputTokens before finishing). That
+    // produces exactly the symptom of "some fields extracted, others
+    // blank/empty array": whichever part the model wrote LAST (not
+    // necessarily the schema's last key — Gemini doesn't always emit keys
+    // in schema order) gets cut short and fails to decode as valid JSON,
+    // while earlier parts the model already finished stay intact if the
+    // cut happens to land after them. Log it so this is diagnosable
+    // instead of silently returning null/partial data with no trace.
+    $finishReason = $body['candidates'][0]['finishReason'] ?? null;
+    if ($finishReason === 'MAX_TOKENS') {
+        error_log('[geminiCallWithFile] TRUNCATED — finishReason=MAX_TOKENS, maxOutputTokens=' . $maxTokens . ', text length=' . strlen($text));
+    }
+    if (!$text) {
+        error_log('[geminiCallWithFile] empty text. finishReason=' . ($finishReason ?? 'null') . ' raw body keys: ' . implode(',', array_keys($body ?? [])));
+        return null;
+    }
 
     // Decode pure JSON directly (no regex needed when responseMimeType is application/json)
     $decoded = json_decode(trim($text), true);
-    return is_array($decoded) ? $decoded : null;
+    if (!is_array($decoded)) {
+        error_log('[geminiCallWithFile] json_decode failed (finishReason=' . ($finishReason ?? 'null') . '). text tail: ' . substr($text, -300));
+        return null;
+    }
+    return $decoded;
 }
 
 function geminiCall(string $system, string $user, int $maxTokens = 1000, float $temperature = 0.5): array {

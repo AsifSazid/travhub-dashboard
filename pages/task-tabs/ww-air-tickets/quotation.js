@@ -91,14 +91,30 @@ window._gdsHtml = function _gdsHtml(data, pfx) {
         </div>
     </div>`}
 
-    <!-- Airline + Calculation rates -->
-    <div class="grid grid-cols-5 gap-2 mb-4">
+    <!-- Airline + Calculation rates —
+         Booking stage already has its own visible Airline field (see
+         _renderBBuilder's PNR/Airline grid in booking.js, id="at-b-airline")
+         — rendering a SECOND visible input with that exact same id here
+         caused both a duplicate field on screen and a DOM id collision
+         (getElementById returning whichever element the browser picked
+         first, so some code ended up reading/writing the wrong one). For
+         booking we still need a per-row id that _gdsCalcFare/preview code
+         can read airline from, so give it a distinct id and keep it in
+         sync from the real at-b-airline field (see booking.js). -->
+    <div class="grid ${isBooking ? 'grid-cols-4' : 'grid-cols-6'} gap-2 mb-4">
+        ${isBooking ? `<input type="hidden" id="at-${pfx}-airline-mirror" value="${_e(data?.airline??'')}">` : `
         <div>
             <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Airline</label>
             <input id="at-${pfx}-airline" value="${_e(data?.airline??'')}" placeholder="Turkish Airlines"
                 oninput="atGdsPreview('${pfx}')"
                 class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-indigo-400">
-        </div>
+        </div>`}
+        ${isBooking ? '' : `<div>
+            <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Baggage</label>
+            <input id="at-${pfx}-baggage" value="${_e(data?.form_data?.baggage ?? '')}" placeholder="e.g. 2 Pieces (30 KG)"
+                oninput="atGdsPreview('${pfx}')"
+                class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-indigo-400">
+        </div>`}
         <div>
             <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Commission %</label>
             <input type="number" id="at-${pfx}-comm" value="${+(data?.commission_pct??7)}" step="0.01" min="0"
@@ -147,8 +163,8 @@ window._gdsHtml = function _gdsHtml(data, pfx) {
         </div>
         <div class="overflow-x-auto rounded-xl border border-gray-100">
             <div style="min-width:700px">
-                <div class="grid gap-2 px-3 py-2 bg-gray-50 text-[10px] font-bold uppercase text-gray-400" style="grid-template-columns:44px 100px 50px 80px 120px 72px 72px 40px">
-                    <div>Tag</div><div>Flight</div><div>Cls</div><div>Date</div><div>Route</div><div>Dep</div><div>Arr</div><div></div>
+                <div class="grid gap-2 px-3 py-2 bg-gray-50 text-[10px] font-bold uppercase text-gray-400" style="grid-template-columns:72px 100px 50px 80px 120px 72px 72px 40px">
+                    <div>Leg</div><div>Flight</div><div>Cls</div><div>Date</div><div>Route</div><div>Dep</div><div>Arr</div><div></div>
                 </div>
                 <div id="at-${pfx}-segs-area" class="divide-y divide-gray-50">${_gdsSegsArea(pfx)}</div>
             </div>
@@ -202,9 +218,21 @@ window._gdsHtml = function _gdsHtml(data, pfx) {
 // ── Segment rows ──────────────────────────────────────────────
 window._gdsSegsArea = function _gdsSegsArea(pfx) {
     if (!window._at.gdsSegments.length) return `<div class="text-center py-4 text-gray-300 text-xs">No segments. Process GDS or Add.</div>`;
+    // Tag = which leg this segment belongs to: Outbound (O) or Inbound/
+    // Return (I). This is a real per-segment selection the user makes
+    // (not auto-detected from the GDS/booking-copy extraction, which has
+    // no reliable way to know this) — booking-air-ticket.php groups
+    // consecutive same-tag segments into one journey and shows the stop
+    // between them as "Transit in X", but NEVER inserts a transit at the
+    // boundary between an O segment and an I segment (that boundary is a
+    // journey change, e.g. Shanghai→Shanghai is not a transit).
+    const tagOptions = (cur) => ['', 'O', 'I'].map(v => {
+        const label = v === 'O' ? 'Outbound' : v === 'I' ? 'Inbound' : '—';
+        return `<option value="${v}" ${cur===v?'selected':''}>${label}</option>`;
+    }).join('');
     return window._at.gdsSegments.map((s,i) => `
-    <div class="grid gap-2 px-3 py-2 items-center" style="grid-template-columns:44px 100px 50px 80px 120px 72px 72px 40px">
-        <span class="text-xs font-bold text-gray-400">${_e(s.tag||'D'+(i+1))}</span>
+    <div class="grid gap-2 px-3 py-2 items-center" style="grid-template-columns:72px 100px 50px 80px 120px 72px 72px 40px">
+        <select class="gds-input at-seg-field text-xs" data-pfx="${pfx}" data-idx="${i}" data-key="tag" title="Outbound/Inbound leg">${tagOptions(s.tag||'')}</select>
         <input class="gds-input at-seg-field" data-pfx="${pfx}" data-idx="${i}" data-key="flight" value="${_e(s.flight??'')}">
         <input class="gds-input at-seg-field" data-pfx="${pfx}" data-idx="${i}" data-key="class" value="${_e(s.class??'')}">
         <input class="gds-input at-seg-field" data-pfx="${pfx}" data-idx="${i}" data-key="date" value="${_e(s.date??'')}">
@@ -489,7 +517,22 @@ function _gdsGenerateCopy(pfx) {
     if (!window._at.gdsSegments.length) return 'No flight segments yet.';
     const grouped={};
     window._at.gdsSegments.forEach(s=>{ const t=s.tag||'D1'; if(!grouped[t]) grouped[t]=[]; grouped[t].push(s); });
-    const sortedTags = Object.keys(grouped).sort();
+    // Outbound must always print before Inbound/Return in the client
+    // copy. Plain Object.keys().sort() does a lexicographic string sort,
+    // which put Inbound FIRST whenever its tag is "I" (since "I" < "O"
+    // alphabetically) — the exact bug reported (Dhaka-origin trip
+    // printing Shanghai→Dhaka before Dhaka→Shanghai). Two tag
+    // conventions exist in this codebase: "O"/"I" (from the segment
+    // Outbound/Inbound <select>, see tagOptions above) and legacy
+    // "D1"/"D2".../"R1"/"R2"... (mindboard.js/booking.js default) — an
+    // outbound-ish tag ("O" or "D*") must always sort before an
+    // inbound-ish one ("I" or "R*"); within the same direction, sort by
+    // the tag text itself so D1 < D2, R1 < R2 etc. still hold.
+    const _isInboundTag = t => t === 'I' || t.startsWith('R');
+    const sortedTags = Object.keys(grouped).sort((a, b) => {
+        const ai = _isInboundTag(a) ? 1 : 0, bi = _isInboundTag(b) ? 1 : 0;
+        return ai !== bi ? ai - bi : a.localeCompare(b);
+    });
     const routeParts = sortedTags.map(tag=>{
         const g=grouped[tag];
         const first=(g[0].route||'').split('-')[0]?.trim()??'';
@@ -503,8 +546,35 @@ function _gdsGenerateCopy(pfx) {
         if (fO&&lD) tripType=fO===lD?'Round Trip':'Multi-City';
     }
     const totalPax = window._at.gdsFares.reduce((s,f)=>s+(+(f.pax||1)),0);
-    const airlineName = document.getElementById(`at-${pfx}-airline`)?.value.trim()||'';
-    let out=`*${tripType} Ticket*\nRoute: ${routeParts.join(' | ')}\n${totalPax} ${totalPax>1?'Passengers':'Passenger'}\n\n*Flight Info:*\n`;
+    // Booking stage keeps its Airline field at id="at-b-airline" (the
+    // top-level PNR/Airline grid in booking.js) — the per-row GDS panel no
+    // longer renders a second visible/duplicate one (see _gdsHtml above).
+    const airlineName = (document.getElementById(`at-${pfx}-airline`) ?? document.getElementById('at-b-airline'))?.value.trim()||'';
+    let out=`*${tripType} Ticket*\nRoute: ${routeParts.join(' | ')}\n${totalPax} ${totalPax>1?'Passengers':'Passenger'}\n\n`;
+    // Passenger table (confirmed requirement, Booking stage only): a
+    // plain-text pipe-separated table — "1 | Given Name | Surname |
+    // Passport No" one row per line — so pasting the client copy
+    // somewhere else (WhatsApp, email) still visibly reads as a table
+    // even without real table rendering. Source is the booking's own
+    // linked travelers (window._at.bLinkedTravelers, cached by
+    // _loadBookingTravelers in booking.js from the work's traveler
+    // list) — NOT the raw AI-extracted passenger array, since that can
+    // list names before they're reconciled/linked to real traveler
+    // records (with passport numbers pulled from their passport data).
+    if (pfx === 'b' && Array.isArray(window._at.bLinkedTravelers) && window._at.bLinkedTravelers.length) {
+        out += '*Passenger Details:*\n';
+        window._at.bLinkedTravelers.forEach((t, i) => {
+            const pi = t.passport_info ?? '[]';
+            const pArr = Array.isArray(pi) ? pi : (typeof pi === 'string' ? JSON.parse(pi || '[]') : []);
+            const bio = pArr.find?.(p => p.page_type === 'bio_page')?.bio_info ?? {};
+            const given   = bio.given_names ?? bio.given_name ?? '';
+            const surname = bio.surname ?? '';
+            const ppNo    = bio.passport_number ?? bio.passport_no ?? t.passport_no ?? '';
+            out += `${i + 1} | ${given} | ${surname} | ${ppNo}\n`;
+        });
+        out += '\n';
+    }
+    out+=`*Flight Info:*\n`;
     sortedTags.forEach((tag,ti)=>{
         const tagSegs=grouped[tag];
         const isReturn=tag.startsWith('R');
@@ -523,6 +593,13 @@ function _gdsGenerateCopy(pfx) {
         });
         if (ti<sortedTags.length-1) out+='\n';
     });
+    // Baggage (confirmed requirement): captured at Quotation stage (the
+    // at-${pfx}-baggage input added to _gdsHtml above) so the client
+    // copy shows it alongside the itinerary and price — it's one of the
+    // three things always checked together when a quotation is built
+    // (itinerary, baggage facility, price).
+    const baggageTxt = document.getElementById(`at-${pfx}-baggage`)?.value.trim() || '';
+    if (baggageTxt) out += `\n*Baggage:* ${baggageTxt}\n`;
     out+='\n*Price:*\n';
     let grand=0;
     window._at.gdsFares.forEach(f=>{
@@ -565,9 +642,27 @@ function _gdsTransitTime(prev,curr) {
 }
 function _gdsTo12(time) {
     if (!time) return '';
-    const s=String(time).padStart(4,'0'), h=parseInt(s.substring(0,2)), m=s.substring(2,4);
-    const ampm=h>=12?'PM':'AM', h12=h>12?h-12:h===0?12:h;
-    return `${String(h12).padStart(2,'0')}:${m} ${ampm}`;
+    // The segment's departure/arrival field is free-text (staff type it
+    // directly, or AI extraction fills it) and in practice is entered as
+    // "HH:MM" (colon-separated, e.g. "22:20"), NOT the raw 4-digit GDS
+    // "HHMM" this function originally assumed. Feeding "22:20" through
+    // the old HHMM parsing (substring(2,4) on a 5-char string) sliced
+    // out ":2" as the minutes, producing the broken "10::2 PM" — handle
+    // both shapes here instead of assuming one.
+    const str = String(time).trim();
+    let h, m;
+    const colon = str.match(/^(\d{1,2}):(\d{2})$/);
+    if (colon) {
+        h = parseInt(colon[1], 10);
+        m = colon[2];
+    } else {
+        const s = str.padStart(4, '0');
+        h = parseInt(s.substring(0, 2), 10);
+        m = s.substring(2, 4);
+    }
+    if (isNaN(h)) return '';
+    const ampm = h >= 12 ? 'PM' : 'AM', h12 = h > 12 ? h - 12 : h === 0 ? 12 : h;
+    return `${String(h12).padStart(2, '0')}:${m} ${ampm}`;
 }
 
 // ── Aliases for save compatibility ────────────────────────────
@@ -1024,7 +1119,10 @@ window.atSaveQ = async function(pfx) {
         const _gPfx = pfx === 'b' ? 'b' : 'q';
         // Save করার আগে fares BDT-তে recalculate করো (currency/rate দেওয়া থাকলে)
         atGdsCalcAll(_gPfx, true); // fares BDT-তে recalculate + gross_fare_bdt set
-        body.airline        = document.getElementById(`at-${_gPfx}-airline`)?.value ?? '';
+        // Booking stage's Airline field lives at id="at-b-airline" in the
+        // top-level PNR/Airline grid (booking.js), not in the per-row GDS
+        // panel — see _gdsHtml's isBooking branch above.
+        body.airline        = (document.getElementById(`at-${_gPfx}-airline`) ?? document.getElementById('at-b-airline'))?.value ?? '';
         body.segments_json  = window._at.gdsSegments;
         body.pricing_json   = window._at.gdsFares;
         body.raw_input      = document.getElementById(`at-${_gPfx}-raw`)?.value ?? document.getElementById(`at-${_gPfx}-raw-display`)?.textContent ?? '';
@@ -1059,6 +1157,14 @@ window.atSaveQ = async function(pfx) {
         // Client selling price = payable × (1 + markup%)
         const markupPct = body.markup_pct / 100;
         body.client_total = Math.round(body.total_payable * (1 + markupPct));
+        // Baggage (confirmed requirement): must be captured at the
+        // Quotation stage so it carries through to Booking and the
+        // client-copy preview — mirrors how SOTO already carries
+        // baggage as text in its per-fare-option "desc" field.
+        // GDS quotations have no such per-fare-option structure, so it's
+        // a single quotation-level field, kept in form_data (same JSON
+        // blob SOTO already uses for its non-column fields).
+        if (pfx !== 'b') body.form_data = { baggage: document.getElementById(`at-${_gPfx}-baggage`)?.value ?? '' };
     } else {
         atSotoGenCopy();
         const trip   = document.getElementById('at-soto-trip')?.value ?? '';
@@ -1112,9 +1218,32 @@ window.atSaveQ = async function(pfx) {
 
     if (pfx === 'b') {
         body.pnr        = document.getElementById('at-b-pnr')?.value ?? '';
-        body.ticket_nos = (document.getElementById('at-b-tickets')?.value ?? '').split(',').map(t=>t.trim()).filter(Boolean);
+        // Booking-level fields extracted from the Booking Copy (baggage,
+        // cabin/class, duration, aircraft, terminals, meal, seat, airline
+        // code/ref) — now have a visible/editable Flight Details panel
+        // (see _bExtraFieldsHtml/_bReadExtraFields in booking.js); read
+        // the inputs' current values (which may include manual staff
+        // corrections, not just whatever extraction found) back into
+        // window._at.bExtraFields before sending.
+        if (typeof window._bReadExtraFields === 'function') window._bReadExtraFields();
+        Object.assign(body, window._at.bExtraFields || {});
+        // Ticket numbers don't exist yet at Booking stage — they only
+        // appear once the airline actually issues tickets, which happens
+        // at the Confirmation stage (see confirmation.js). So ticket_nos
+        // is intentionally not read/sent here.
         if (window._at.activeBSysId) { body.action='update_booking'; body.booking_sys_id=window._at.activeBSysId; }
-        else body.action = 'save_booking';
+        else {
+            body.action = 'save_booking';
+            // Booking Copy / Client Verification files uploaded while this
+            // was still a "New" (unsaved) form went through
+            // preview_extract_booking_file (temp storage only, no
+            // booking_sys_id yet) — see booking.js atBUploadNewFile().
+            // Send their tokens along so the backend can move each one
+            // into its real SMB folder now that a booking_sys_id exists.
+            if ((window._at.pendingBookingFiles ?? []).length) {
+                body.pending_attachments = window._at.pendingBookingFiles;
+            }
+        }
     } else {
         if (window._at.activeQSysId) { body.action='update_quotation'; body.quotation_sys_id=window._at.activeQSysId; }
         else body.action = 'save_quotation';
@@ -1124,9 +1253,27 @@ window.atSaveQ = async function(pfx) {
         const json = await window._atApi(body);
         if (json.status === 'success') {
             atT('success', pfx==='b' ? (window._at.activeBSysId?'Updated!':'Booking saved!') : (window._at.activeQSysId?'Updated!':'Saved!'));
-            if (pfx==='b') window._at.activeBSysId = json.booking_sys_id ?? window._at.activeBSysId;
+            if (pfx==='b') {
+                window._at.activeBSysId = json.booking_sys_id ?? window._at.activeBSysId;
+                window._at.pendingBookingFiles = []; // consumed by the backend (or there were none)
+            }
             await window._atReload();
-            pfx==='b' ? _renderBooking() : _renderQuotation();
+            // Only re-render the full tab panel when it actually exists —
+            // the standalone "Add Booking" flow (booking-air-ticket.php)
+            // mounts just the #at-b-builder form directly, with no
+            // #at-panel-booking/#at-panel-quotation wrapper (no tab bar,
+            // no GDS Commands sidebar, no Bookings list). Calling
+            // _renderBooking()/_renderQuotation() there would throw
+            // (document.getElementById('at-panel-booking') is null →
+            // "Cannot set properties of null"), which aborted this whole
+            // function right after a successful save and surfaced as a
+            // failure (alert + no redirect) in atAbConfirmAndSave, even
+            // though the booking had already been saved server-side.
+            if (pfx === 'b') {
+                if (document.getElementById('at-panel-booking')) _renderBooking();
+            } else {
+                if (document.getElementById('at-panel-quotation')) _renderQuotation();
+            }
         } else { atT('error', json.message); }
     } catch { atT('error','Network error'); }
 };

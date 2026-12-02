@@ -908,6 +908,12 @@ const API = {
     storeNewTraveler: "<?php echo $ip_port; ?>api/travelers/store.php",
     checkDuplicate:   "<?php echo $ip_port; ?>api/travelers/check-duplicate.php",
     aiMindboard:      "<?php echo $ip_port; ?>api/works/ai-mindboard.php",
+    // Explicit, server-rendered base for api/file/serve.php — always built
+    // from $ip_port (ippath.txt, or the public-IP fallback), never guessed
+    // client-side via string replace on another API's path. Any JS that
+    // needs a serve.php link should read this directly instead of deriving
+    // one from cfg.api.notes/cfg.api.airTickets.
+    fileServe:        "<?php echo $ip_port; ?>api/file/serve.php",
 };
 
 const SVC_INFO = {

@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+$ip_port = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) {
+    $ip_port = "http://103.104.219.3:898";
+}
+
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
@@ -11,7 +16,7 @@ if (!empty($_SESSION['new_system_verified'])) {
 }
 
 const OLD_ADMIN_URL = 'https://oldadmin.travhub.com.bd';
-const EMPLOYEE_VERIFY_API = '/api/employees/verify.php';
+define('EMPLOYEE_VERIFY_API', rtrim($ip_port, '/') . '/api/employees/verify.php');
 
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
