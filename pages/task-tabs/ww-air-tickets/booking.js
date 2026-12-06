@@ -734,6 +734,21 @@ window._applyExtractedToBookingForm = function(data) {
     setEf('at-b-ef-baggage-pieces', ef.baggage_pieces || '');
     setEf('at-b-ef-baggage-kg', ef.baggage_kg || '');
 
+    // Extracted passenger names (from the Booking Copy document itself) —
+    // stored on the booking even when nobody explicitly links/adds a real
+    // Traveler record, so the generated ticket can show the actual names
+    // printed on the booking copy instead of always falling back to
+    // "(traveler not yet linked)". This is independent of the Traveler
+    // match/link modal below (atBMatchTravelers) — that modal is about
+    // linking real Traveler profiles to the Work; this is just carrying
+    // forward whatever name text the document itself had, for display.
+    if (Array.isArray(data.passengers) && data.passengers.length) {
+        window._at.bExtraFields.extracted_passengers = data.passengers.map(p => ({
+            name: p.name || [p.given_name, p.surname].filter(Boolean).join(' ') || '',
+            passport_no: p.passport_no || '',
+        })).filter(p => p.name);
+    }
+
     if (Array.isArray(data.segments) && data.segments.length) {
         // tag (Outbound/Inbound leg) now comes from the AI's own
         // direction-detection (see _bookingCopyPrompt() in endpoints.php —

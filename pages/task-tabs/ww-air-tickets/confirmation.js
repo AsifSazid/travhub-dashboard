@@ -210,12 +210,26 @@ window._renderConfDetail = function _renderConfDetail(c, b) {
             class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-indigo-400">
     </div>
 
-    <!-- Travelers table -->
+    <!-- Travelers table (per-traveler ticket number / seat) -->
     <div class="mb-4">
-        <label class="text-xs font-bold text-gray-500 uppercase block mb-2">Travelers</label>
+        <div class="flex items-center justify-between mb-2">
+            <label class="text-xs font-bold text-gray-500 uppercase">Travelers — Ticket No. / Seat</label>
+            <label class="text-[11px] text-indigo-500 font-semibold cursor-pointer hover:text-indigo-700">
+                <i class="fas fa-magic mr-1"></i>Extract from file
+                <input type="file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    onchange="atConfExtractTickets(this,'${_e(c.sys_id)}')">
+            </label>
+        </div>
+        <div id="at-conf-extract-prog-${_e(c.sys_id)}" class="hidden text-xs text-indigo-600 mb-1">
+            <i class="fas fa-spinner fa-spin mr-1"></i>Extracting ticket numbers &amp; seats…
+        </div>
         <div id="at-conf-travelers-${_e(c.sys_id)}" class="text-xs text-gray-300 text-center py-2">
             <i class="fas fa-spinner fa-spin"></i>
         </div>
+        <button onclick="atSaveConfPassengers('${_e(c.sys_id)}')"
+            class="mt-2 w-full py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded-lg text-xs font-semibold transition">
+            <i class="fas fa-save mr-1.5"></i>Save Ticket No. / Seat
+        </button>
     </div>
 
     <div class="mb-4">
@@ -323,7 +337,9 @@ window.atOpenImage = function(url) {
     document.body.appendChild(ov);
 };
 
-// ── Confirmation travelers table ──────────────────────────────
+// ── Confirmation travelers table (name/PP from Work travelers,
+//    ticket_number/seat editable per-row, stored on the confirmation
+//    itself as confirmation.passengers[]) ─────────────────────────
 window._loadConfTravelers = async function _loadConfTravelers(confSysId) {
     const el = document.getElementById(`at-conf-travelers-${confSysId}`);
     if (!el || !window._at.cfg.workSysId) return;
@@ -332,9 +348,52 @@ window._loadConfTravelers = async function _loadConfTravelers(confSysId) {
         const json = await res.json();
         const travelers = json.status === 'success' ? (json.data ?? []) : [];
 
-        if (!travelers.length) {
+        // confirmation.passengers[] (seeded server-side on add_to_confirmation
+        // from works.traveler_sys_ids — see endpoints.php) is the source of
+        // truth for ticket_number/seat. Join it to the live Work traveler
+        // list by traveler_sys_id so Name/PP/etc. always reflect the latest
+        // Traveler record, while ticket_number/seat stay whatever was typed
+        // or extracted here. A traveler linked to the Work after the
+        // confirmation was created (so missing from passengers[]) still gets
+        // a blank row — it's picked up on next Save.
+        const conf = (window._at.data?.at_confirmations ?? []).find(c => c.sys_id === confSysId);
+        const existingPax = Array.isArray(conf?.passengers) ? conf.passengers : [];
+
+        if (!travelers.length && !existingPax.length) {
             el.innerHTML = '<p class="text-gray-300 text-xs text-center py-1">No travelers linked</p>';
             return;
+        }
+
+        // Build rows: one per linked Work traveler (joined to any saved
+        // ticket_number/seat), plus any passenger row that has no matching
+        // Work traveler anymore (e.g. a manually-added name), kept so its
+        // ticket_number/seat aren't silently dropped on next save.
+        const byTravelerId = new Map(existingPax.filter(p => p.traveler_sys_id).map(p => [p.traveler_sys_id, p]));
+        const rows = travelers.map(t => {
+            const pi   = t.passport_info ?? '[]';
+            const pArr = Array.isArray(pi) ? pi : (typeof pi === 'string' ? JSON.parse(pi || '[]') : []);
+            const bio  = pArr.find?.(p => p.page_type === 'bio_page')?.bio_info ?? {};
+            const pax  = byTravelerId.get(t.sys_id) ?? {};
+            return {
+                traveler_sys_id: t.sys_id,
+                name:    t.name ?? '—',
+                given:   bio.given_names ?? bio.given_name ?? '—',
+                surname: bio.surname ?? '—',
+                ppNo:    bio.passport_number ?? bio.passport_no ?? t.passport_no ?? '—',
+                expiry:  bio.date_of_expiry ?? '—',
+                dob:     bio.date_of_birth ?? t.date_of_birth ?? '—',
+                ticket_number: pax.ticket_number ?? '',
+                seat:          pax.seat ?? '',
+            };
+        });
+        const linkedIds = new Set(travelers.map(t => t.sys_id));
+        for (const p of existingPax) {
+            if (p.traveler_sys_id && linkedIds.has(p.traveler_sys_id)) continue;
+            rows.push({
+                traveler_sys_id: p.traveler_sys_id ?? null,
+                name: p.name || '—', given: '—', surname: '—', ppNo: '—', expiry: '—', dob: '—',
+                ticket_number: p.ticket_number ?? '', seat: p.seat ?? '',
+            });
         }
 
         el.innerHTML = `<div class="overflow-x-auto rounded-lg border border-gray-100">
@@ -345,37 +404,93 @@ window._loadConfTravelers = async function _loadConfTravelers(confSysId) {
                         <th class="px-2 py-1.5 text-center font-bold">Given</th>
                         <th class="px-2 py-1.5 text-center font-bold">Surname</th>
                         <th class="px-2 py-1.5 text-center font-bold">PP No</th>
-                        <th class="px-2 py-1.5 text-center font-bold">Expiry</th>
-                        <th class="px-2 py-1.5 text-center font-bold">DOB</th>
+                        <th class="px-2 py-1.5 text-center font-bold">Ticket No.</th>
+                        <th class="px-2 py-1.5 text-center font-bold">Seat</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-50">
-                    ${travelers.map(t => {
-                        const pi   = t.passport_info ?? '[]';
-                        const pArr = Array.isArray(pi) ? pi : (typeof pi === 'string' ? JSON.parse(pi || '[]') : []);
-                        const bio  = pArr.find?.(p => p.page_type === 'bio_page')?.bio_info ?? {};
-                        const name    = t.name ?? '—';
-                        const given   = bio.given_names ?? bio.given_name ?? '—';
-                        const surname = bio.surname ?? '—';
-                        const ppNo    = bio.passport_number ?? bio.passport_no ?? t.passport_no ?? '—';
-                        const expiry  = bio.date_of_expiry ?? '—';
-                        const dob     = bio.date_of_birth ?? t.date_of_birth ?? '—';
-                        return `<tr class="hover:bg-gray-50 text-gray-800">
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 font-medium" onclick="atBCopyCell('${_e(String(name))}')">${_e(String(name))}</td>
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(given))}')">${_e(String(given))}</td>
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(surname))}')">${_e(String(surname))}</td>
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center font-mono" onclick="atBCopyCell('${_e(String(ppNo))}')">${_e(String(ppNo))}</td>
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(expiry))}')">${_e(String(expiry))}</td>
-                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(dob))}')">${_e(String(dob))}</td>
-                        </tr>`;
-                    }).join('')}
+                    ${rows.map((r, i) => `<tr class="hover:bg-gray-50 text-gray-800">
+                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 font-medium" onclick="atBCopyCell('${_e(String(r.name))}')">${_e(String(r.name))}</td>
+                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(r.given))}')">${_e(String(r.given))}</td>
+                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center" onclick="atBCopyCell('${_e(String(r.surname))}')">${_e(String(r.surname))}</td>
+                            <td class="px-2 py-1.5 cursor-pointer hover:bg-indigo-50 text-center font-mono" onclick="atBCopyCell('${_e(String(r.ppNo))}')">${_e(String(r.ppNo))}</td>
+                            <td class="px-1 py-1">
+                                <input data-conf-pax-field="ticket_number" data-conf-pax-idx="${i}"
+                                    data-conf-pax-traveler="${_e(r.traveler_sys_id ?? '')}" data-conf-pax-name="${_e(String(r.name))}"
+                                    value="${_e(String(r.ticket_number))}" placeholder="—"
+                                    class="w-full px-1.5 py-1 border border-gray-200 rounded text-[11px] font-mono text-center focus:outline-none focus:border-indigo-400">
+                            </td>
+                            <td class="px-1 py-1">
+                                <input data-conf-pax-field="seat" data-conf-pax-idx="${i}"
+                                    data-conf-pax-traveler="${_e(r.traveler_sys_id ?? '')}" data-conf-pax-name="${_e(String(r.name))}"
+                                    value="${_e(String(r.seat))}" placeholder="—"
+                                    class="w-full px-1.5 py-1 border border-gray-200 rounded text-[11px] font-mono text-center focus:outline-none focus:border-indigo-400">
+                            </td>
+                        </tr>`).join('')}
                 </tbody>
             </table>
         </div>`;
+        el.dataset.rows = JSON.stringify(rows.map(r => ({ traveler_sys_id: r.traveler_sys_id, name: r.name })));
     } catch(e) {
         el.innerHTML = '<p class="text-red-300 text-xs text-center">Load failed</p>';
     }
 }
+
+// Reads the current ticket_number/seat inputs in the travelers table back
+// into a passengers[] array and saves it via update_confirmation.
+window.atSaveConfPassengers = async function(confSysId) {
+    const el = document.getElementById(`at-conf-travelers-${confSysId}`);
+    if (!el) return;
+    const inputs = Array.from(el.querySelectorAll('input[data-conf-pax-field]'));
+    const byIdx = {};
+    for (const inp of inputs) {
+        const idx = inp.dataset.confPaxIdx;
+        byIdx[idx] = byIdx[idx] || { traveler_sys_id: inp.dataset.confPaxTraveler || null, name: inp.dataset.confPaxName || '' };
+        byIdx[idx][inp.dataset.confPaxField] = inp.value.trim();
+    }
+    const passengers = Object.keys(byIdx).sort((a,b)=>+a-+b).map(k => ({
+        traveler_sys_id: byIdx[k].traveler_sys_id || null,
+        name: byIdx[k].name,
+        ticket_number: byIdx[k].ticket_number ?? '',
+        seat: byIdx[k].seat ?? '',
+    }));
+    try {
+        const json = await window._atApi({ action:'update_confirmation', conf_sys_id:confSysId, passengers });
+        if (json.status === 'success') {
+            atT('success', 'Ticket no. / seat saved');
+            await window._atReload();
+            const c = (window._at.data?.at_confirmations ?? []).find(x => x.sys_id === confSysId);
+            if (c) _loadConfTravelers(confSysId);
+        } else atT('error', json.message ?? 'Failed');
+    } catch { atT('error', 'Network error'); }
+};
+
+// Uploads a confirm-file to the dedicated narrow extractor (extract_conf_tickets)
+// which returns { passengers:[{name,ticket_number,seat}], ... } already matched
+// against the confirmation's existing passengers[] server-side (see
+// endpoints.php's matching rule: one ticket number for all vs 1:1 by order).
+window.atConfExtractTickets = async function(input, confSysId) {
+    const file = input.files?.[0];
+    if (!file) return;
+    const prog = document.getElementById(`at-conf-extract-prog-${confSysId}`);
+    prog?.classList.remove('hidden');
+    const fd = new FormData();
+    fd.append('action', 'extract_conf_tickets');
+    fd.append('conf_sys_id', confSysId);
+    fd.append('work_sys_id', window._at.cfg.workSysId);
+    fd.append('file', file);
+    try {
+        const res  = await fetch(window._at.cfg.api.airTickets, { method:'POST', body:fd });
+        const json = await res.json();
+        if (json.status === 'success') {
+            atT('success', json.extracted ? 'Ticket no. / seat extracted' : 'Uploaded (nothing recognized)');
+            await window._atReload();
+            _loadConfTravelers(confSysId);
+        } else atT('error', json.message ?? 'Extraction failed');
+    } catch { atT('error', 'Upload failed'); }
+    prog?.classList.add('hidden');
+    input.value = '';
+};
 
 // ── Conf file pending state ────────────────────────────────────
 window._at.confPending = {}; // confSysId → File[]

@@ -44,6 +44,15 @@ try {
     $deptMap     = $body['dept_map']     ?? [];
     $travelerIds = $body['traveler_ids'] ?? [];
     $instruction = $body['instruction']  ?? '';
+    // works.work_name is the column every work-picker/listing (e.g.
+    // list_bookable_works in api/air-tickets/endpoints.php) reads as the
+    // Work's display title — it was never written here before, so every
+    // work created through this endpoint showed its sys_id as a fallback
+    // title everywhere. Accept an explicit work_name if the caller sends
+    // one, otherwise fall back to instruction (the title text callers like
+    // booking-air-ticket.php's "New Work" box were already sending, just
+    // under the instruction key).
+    $workName    = trim($body['work_name'] ?? '') ?: $instruction;
     $specialIns  = $body['special_instruction'] ?? '';
     $segmentType = $body['segment_type'] ?? null;
     $segmentData = $body['segment_data'] ?? null;
@@ -84,9 +93,10 @@ try {
             client_info, service_type, service_count,
             segment_type, segment_data,
             service_data,
+            work_name,
             instruction, special_instruction, lead_info, lead_snapshot,
             work_status, assigned_to, meta_data
-        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, '{}', ?, ?, '{}', NULL, 'open', NULL, ?)
+        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, '{}', ?, ?, ?, '{}', NULL, 'open', NULL, ?)
     ")->execute([
         $workIds['uuid'], $workSysId,
         json_encode($clientInfo, JSON_UNESCAPED_UNICODE),
@@ -94,6 +104,7 @@ try {
         count($services),
         $segmentType,
         $segmentData ? json_encode($segmentData, JSON_UNESCAPED_UNICODE) : null,
+        $workName,
         json_encode(['text' => $instruction], JSON_UNESCAPED_UNICODE),
         json_encode($specInsArr, JSON_UNESCAPED_UNICODE),
         $meta,

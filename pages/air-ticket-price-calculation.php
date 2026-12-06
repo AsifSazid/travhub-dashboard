@@ -374,9 +374,9 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                                 </div>
 
                                 <div class="overflow-x-auto thin-scrollbar">
-                                    <div class="min-w-[1450px]">
+                                    <div class="min-w-[1580px]">
 
-                                        <div class="grid grid-cols-[90px_70px_130px_120px_130px_120px_120px_120px_130px_140px_150px_70px] gap-2 px-4 py-2 bg-slate-100 text-xs font-bold uppercase text-slate-500">
+                                        <div class="grid grid-cols-[90px_70px_130px_120px_130px_120px_120px_120px_130px_140px_140px_150px_70px] gap-2 px-4 py-2 bg-slate-100 text-xs font-bold uppercase text-slate-500">
                                             <div>Type</div>
                                             <div>Pax</div>
                                             <div>Base</div>
@@ -386,6 +386,7 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                                             <div>B</div>
                                             <div>IATA</div>
                                             <div>Net</div>
+                                            <div>Total Net</div>
                                             <div>Payable</div>
                                             <div>Total</div>
                                             <div>Action</div>
@@ -472,7 +473,8 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                         net_fare      : Math.round(data.net_fare     / totalPax),
                         payable       : Math.round(data.payable      / totalPax),
                         payable_edited: true,
-                        total_payable : data.payable
+                        total_payable : data.payable,
+                        total_net     : data.net_fare
                     }];
                 }
         
@@ -529,7 +531,7 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                     type: "ADT", pax: 1, base_fare: 0, taxes: 0,
                     gross_fare: 0, commission_a: 0, govt_tax_b: 0,
                     iata_charge: 0, net_fare: 0, payable: 0,
-                    payable_edited: false, total_payable: 0
+                    payable_edited: false, total_payable: 0, total_net: 0
                 }];
             }
             return fares.map(f => ({
@@ -544,7 +546,8 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                 net_fare      : Number(f.net_fare      || 0),
                 payable       : Number(f.payable       || 0),
                 payable_edited: Boolean(f.payable_edited || false),
-                total_payable : Number(f.total_payable || 0)
+                total_payable : Number(f.total_payable || 0),
+                total_net     : Number(f.total_net || 0)
             }));
         }
         
@@ -689,9 +692,10 @@ $mode = !empty($uuid) ? 'edit' : 'create';
         
             currentFares.forEach((fare, index) => {
                 fare.total_payable = Number(fare.payable || 0) * Number(fare.pax || 1);
-        
+                fare.total_net     = Number(fare.net_fare || 0) * Number(fare.pax || 1);
+
                 const div = document.createElement("div");
-                div.className = "grid grid-cols-[90px_70px_130px_120px_130px_120px_120px_120px_130px_140px_150px_70px] gap-2 px-4 py-3 items-center";
+                div.className = "grid grid-cols-[90px_70px_130px_120px_130px_120px_120px_120px_130px_140px_140px_150px_70px] gap-2 px-4 py-3 items-center";
                 div.dataset.fareIndex = index;
                 div.innerHTML = `
                     <input type="text" inputmode="text"
@@ -742,7 +746,13 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                         readonly
                         data-fare-readonly="net_fare" data-fare-index="${index}"
                         class="bg-slate-100 border border-slate-300 rounded-lg px-2 py-2 text-sm font-semibold">
-        
+
+                    <input type="text"
+                        value="${formatMoney(fare.total_net)}"
+                        readonly
+                        data-fare-readonly="total_net" data-fare-index="${index}"
+                        class="bg-slate-100 border border-slate-300 rounded-lg px-2 py-2 text-sm font-semibold">
+
                     <input type="text" inputmode="numeric" pattern="[0-9]*"
                         value="${fare.payable}"
                         data-fare-index="${index}" data-fare-key="payable" data-payable="1"
@@ -779,7 +789,11 @@ $mode = !empty($uuid) ? 'edit' : 'create';
             // net_fare
             const nf = document.querySelector(`[data-fare-readonly="net_fare"][data-fare-index="${index}"]`);
             if (nf) nf.value = fare.net_fare;
-        
+
+            // total_net
+            const tn = document.querySelector(`[data-fare-readonly="total_net"][data-fare-index="${index}"]`);
+            if (tn) tn.value = formatMoney(fare.total_net);
+
             // total_payable
             const tp = document.querySelector(`[data-fare-readonly="total_payable"][data-fare-index="${index}"]`);
             if (tp) tp.value = `BDT ${formatMoney(fare.total_payable)}/-`;
@@ -881,7 +895,7 @@ $mode = !empty($uuid) ? 'edit' : 'create';
                 type: "ADT", pax: 1, base_fare: 0, taxes: 0,
                 gross_fare: 0, commission_a: 0, govt_tax_b: 0,
                 iata_charge: Number(document.getElementById("globalIataCharge").value || 0),
-                net_fare: 0, payable: 0, payable_edited: false, total_payable: 0
+                net_fare: 0, payable: 0, payable_edited: false, total_payable: 0, total_net: 0
             });
             calculateFare(currentFares.length - 1, false);
             renderFares();
@@ -923,8 +937,9 @@ $mode = !empty($uuid) ? 'edit' : 'create';
             }
         
             fare.total_payable = Number(fare.payable || 0) * Number(fare.pax || 1);
+            fare.total_net     = Number(fare.net_fare || 0) * Number(fare.pax || 1);
         }
-        
+
         function applyGlobalIataCharge() {
             const globalIata = Number(document.getElementById("globalIataCharge").value || 0);
             currentFares.forEach((fare, i) => {

@@ -294,6 +294,96 @@ EXTRACTION RULES:
 PROMPT;
 }
 
+// Used by preview_extract_confirmed_ticket_file ONLY (confirm-air-ticket.php's
+// Mode A upload step) — an already-ISSUED ticket/confirmation document, the
+// opposite case from _bookingCopyPrompt()'s pre-ticketing Booking Copy.
+// Same booking-level schema as _bookingCopyPrompt(), PLUS per-passenger
+// ticket_number/seat (which that prompt explicitly refuses to extract).
+function _confirmedTicketCopyPrompt(): string
+{
+    return <<<PROMPT
+Extract airline ticket/confirmation details from this ISSUED ticket or booking confirmation document (PDF/image) and return ONLY valid JSON matching this exact schema.
+
+SCHEMA:
+{
+  "pnr": "",
+  "airline": "",
+  "airline_code": "",
+  "airline_ref": "",
+  "segments": [
+    {
+      "flight": "",
+      "cls": "",
+      "date": "DDMMM",
+      "route": "FROM-TO",
+      "departure": "HHMM",
+      "arrival": "HHMM",
+      "tag": "O"
+    }
+  ],
+  "baggage_pieces": 0,
+  "baggage_kg": 0,
+  "cabin": "",
+  "duration": "",
+  "aircraft": "",
+  "departure_terminal": "",
+  "arrival_terminal": "",
+  "meal": "",
+  "fares": [
+    {
+      "type": "ADT/CHD/INF",
+      "pax": 0,
+      "base_fare": 0,
+      "taxes": 0,
+      "gross_fare": 0,
+      "net_fare": 0,
+      "payable": 0
+    }
+  ],
+  "passengers": [
+    {
+      "name": "",
+      "given_name": "",
+      "surname": "",
+      "passport_no": "",
+      "dob": "DD-MM-YYYY",
+      "ticket_number": "",
+      "seat": ""
+    }
+  ],
+  "currency": "BDT"
+}
+
+EXTRACTION RULES:
+- This document is an ALREADY-ISSUED ticket/confirmation, NOT a pre-ticketing booking copy — so, unlike a plain booking copy, it DOES normally carry ticket numbers. Extract them.
+- pnr: the booking/reservation reference code (labels: PNR, BOOKING REF, RESERVATION CODE, REC LOC, CONFIRMATION CODE) if shown, separate from any ticket number.
+- airline_code: the airline's own alphanumeric designator code (e.g. "BG", "EK", "QR") if shown separately from the airline's full name.
+- airline_ref: an airline reference number distinct from the PNR, if shown separately. Leave "" if there is no such separate field.
+- route: "FROM-TO" using IATA airport codes when present, otherwise city names.
+- date: DDMMM format (e.g. 21AUG). departure/arrival: 24h HHMM format.
+- tag: "O" (Outbound) or "I" (Inbound/Return) — same direction-detection logic as a normal booking copy: follow the chain of segments in document order, everything moving away from the true origin toward the destination (including connecting/transit stops) is "O"; once the journey turns back toward the origin it and everything after is "I". A one-way trip (no return flights) — tag every segment "O". If genuinely undeterminable (3+ unrelated cities), tag every segment "O".
+- baggage_pieces, baggage_kg, cabin, duration, aircraft, departure_terminal, arrival_terminal, meal: BOOKING-LEVEL fields (one value each per document). Extract once, representing the overall/primary values (first/primary leg's values if listed per-leg).
+  - baggage_pieces / baggage_kg: split a combined allowance into its piece-count and/or kg components (e.g. "2 PIECES / 30KG" or "2PC(35KG)") — extract whichever is present, leave the other at 0 if not stated. Never guess a default.
+  - cabin: the cabin/class shown ("Economy", "Business", "Y", "J").
+  - duration: total flight duration as printed.
+  - aircraft: aircraft model/type if shown, separate from the flight number.
+  - departure_terminal / arrival_terminal: terminal numbers/labels if shown separately.
+  - meal: meal plan if indicated. Use "" if not mentioned.
+- fares: extract whatever fare/price information is visible, even if only a single total amount.
+  - CRITICAL — base_fare, taxes, and gross_fare must ALWAYS be the amount for a SINGLE ONE passenger of that type, never the combined/multiplied total for all passengers of that type. pax is a separate multiplier field used downstream — do not pre-multiply the fare amounts by it and do not divide pax back out of them. If the document prints a combined total for N passengers of the same type (e.g. "2 Adults ... Total: 9,698" with no per-passenger breakdown shown), divide that total by N first and put the resulting PER-PASSENGER amount in base_fare/taxes/gross_fare, with pax=N.
+  - Full breakdown shown per INDIVIDUAL passenger (e.g. each adult's own base/tax/total row, even if two passengers happen to show identical numbers) → one fares[] entry per passenger type, with base_fare/taxes/gross_fare equal to that SINGLE passenger's own amount and pax=count of passengers of that type.
+  - Only ONE total for all passengers (no base/tax split, no per-type split) → one fares[] entry: type="ADT", pax=total passenger count, gross_fare=(that total ÷ pax), base_fare=that same per-passenger amount, taxes=0, net_fare=0, payable=0.
+  - Total + separate tax/surcharge line (no full per-type breakdown) → compute the PER-PASSENGER tax and PER-PASSENGER (total-tax) amount — i.e. divide both the tax line and the remaining base by the passenger count first — then put those per-passenger amounts in taxes and base_fare.
+  - Only return an empty fares[] array if there is truly no price/amount visible anywhere.
+  - type: "ADT" (Adult), "CHD"/"CNN" (Child), "INF" (Infant) — if undistinguished, use "ADT" with pax = total passenger count.
+- passengers: list every traveler/passenger named on the document (labels: Passenger, Traveler, Pax Name, Guest). name: full name as printed; also split into given_name/surname when shown separately or the name is clearly "SURNAME/GIVEN" or "GIVEN SURNAME" format. passport_no/dob: only if actually printed — do NOT guess.
+  - ticket_number: the airline e-ticket number actually printed for THAT passenger (often a long numeric string, sometimes prefixed with the airline's 3-digit ticketing code, e.g. "988-1234567890"). If the document shows only ONE ticket number total and multiple passengers, still list that SAME ticket_number under every passenger (one ticket can cover a group booking). If the document shows a DIFFERENT ticket number for each passenger, match each one to its own passenger exactly as printed — never swap or guess which belongs to whom.
+  - seat: seat assignment if printed for that passenger (e.g. "14C"); empty string "" if not shown — seat numbers are often not assigned at ticketing time, that is normal and expected.
+  - Do not invent, duplicate, or guess a ticket_number or seat that is not actually printed on the document.
+- Populate only fields that are clearly present in the document — use "" for missing strings, 0 for missing numbers, [] for missing arrays. Never fabricate baggage_pieces, baggage_kg, cabin, duration, aircraft, terminal, or meal values — leave "" (or 0 for the baggage numbers) if not explicitly printed.
+PROMPT;
+}
+
 // ── Helper: parse a combined baggage display string back into its two
 // numeric components. The rendered ticket's "Baggage" field is in-place
 // editable as ONE text field for a quick on-document fix (e.g. staff
@@ -543,6 +633,71 @@ try {
     }
 
     // ════════════════════════════════════════════════════════
+    // GET — list_confirmed_tickets: powers confirm-air-ticket.php's
+    // Mode A list, Step 1 (Work list). ONE ROW PER WORK — same drill-down
+    // shape as booking-air-ticket.php's own Mode A (list_bookable_works's
+    // Work list → atPickWork → GET ?action=get&work_sys_id=... for that
+    // Work's own bookings). The user confirmed this should show Works
+    // first, then Confirmed Tickets once you open a Work — NOT a flat
+    // list of every individual Confirmation (that was the previous,
+    // wrong shape of this action). The client's own Step 2 (listing a
+    // picked Work's Confirmed Tickets) reuses the EXISTING 'get' action
+    // above (GET ?action=get&work_sys_id=...), which already returns the
+    // full row including at_confirmations — no second new action needed
+    // for that step.
+    //
+    // Requires a session — confirm-air-ticket.php's Mode A page is only
+    // reachable to a logged-in user in the first place (unlike
+    // booking-air-ticket.php's own list_bookable_works, which has an
+    // unrelated reason to tolerate no session — see that action's own
+    // comment), so there's no reason for this one to allow anonymous
+    // access either.
+    // ════════════════════════════════════════════════════════
+    if ($method === 'GET' && $action === 'list_confirmed_tickets') {
+        if (!isset($_SESSION['user_email'])) {
+            ob_clean();
+            http_response_code(401);
+            echo json_encode(['status' => 'error', 'message' => 'Not authenticated']);
+            exit;
+        }
+        $sql = "
+            SELECT at.work_sys_id, at.task_sys_id, at.at_confirmations,
+                   w.work_name, w.client_info, w.meta_data
+            FROM air_tickets at
+            LEFT JOIN works w ON w.sys_id COLLATE utf8mb4_unicode_ci = at.work_sys_id COLLATE utf8mb4_unicode_ci
+            WHERE at.at_confirmations IS NOT NULL AND at.at_confirmations != '' AND at.at_confirmations != '[]'
+        ";
+        $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        $works = [];
+        foreach ($rows as $r) {
+            $confirmations = json_decode($r['at_confirmations'], true) ?: [];
+            if (empty($confirmations)) continue;
+            $clientInfo = $r['client_info'] ? (json_decode($r['client_info'], true) ?: []) : [];
+            // created_date, same source/shape as list_bookable_works just
+            // above, for the same optional date-range filter on this list.
+            $workMeta = $r['meta_data'] ? (json_decode($r['meta_data'], true) ?: []) : [];
+            $createdDateRaw = $workMeta['created_by_date']['date'] ?? '';
+            $createdDateIso = '';
+            if ($createdDateRaw) {
+                $dt = DateTime::createFromFormat('d-m-Y H:i', $createdDateRaw);
+                if ($dt) $createdDateIso = $dt->format('Y-m-d');
+            }
+            $works[] = [
+                'work_sys_id'        => $r['work_sys_id'],
+                'task_sys_id'        => $r['task_sys_id'],
+                'work_name'          => $r['work_name'] ?? '',
+                'client_name'        => $clientInfo['name'] ?? $clientInfo['client_name'] ?? '',
+                'client_sys_id'      => $clientInfo['sys_id'] ?? $clientInfo['client_sys_id'] ?? '',
+                'confirmation_count' => count($confirmations),
+                'created_date'       => $createdDateIso,
+            ];
+        }
+        ob_clean();
+        echo json_encode(['status' => 'success', 'works' => $works]);
+        exit;
+    }
+
+    // ════════════════════════════════════════════════════════
     // GET — PUBLIC booking lookup for booking-air-ticket.php
     // No session/auth required — access is controlled entirely by the
     // booking_sys_id + share_token pair (same unguessable-link model as
@@ -617,6 +772,71 @@ try {
             // to or used by the public/unauthenticated viewer.
             'task_sys_id' => $row['task_sys_id'] ?? null,
             'work_sys_id' => $row['work_sys_id'] ?? null,
+        ]);
+        exit;
+    }
+
+    // get_confirmation_public — same unguessable-link model as
+    // get_booking_public above (own share_token, validated with
+    // hash_equals, requires id + token + one of t/w since conf_sys_id
+    // alone isn't globally unique either). Used by confirm-air-ticket.php's
+    // Mode B (ticket preview). Also resolves and returns the linked
+    // booking (for PNR/airline/segments/fare — a confirmation still has no
+    // snapshot of its own for those, per the existing design) and the
+    // Work's linked travelers, same as get_booking_public, so the ticket
+    // page has everything in one call.
+    if ($method === 'GET' && $action === 'get_confirmation_public') {
+        $confSysId    = $_GET['id']    ?? '';
+        $shareToken   = $_GET['token'] ?? '';
+        $pubTaskSysId = $_GET['t']     ?? '';
+        $pubWorkSysId = $_GET['w']     ?? '';
+        if (!$confSysId || !$shareToken || (!$pubTaskSysId && !$pubWorkSysId)) {
+            ob_clean();
+            http_response_code(400);
+            echo json_encode(['status' => 'error', 'message' => 'Invalid or missing link.']);
+            exit;
+        }
+
+        $row = $pubWorkSysId ? _fetchRowByWork($pdo, $pubWorkSysId) : _fetchRow($pdo, $pubTaskSysId);
+
+        $confirmation = null;
+        if ($row) {
+            foreach (($row['at_confirmations'] ?? []) as $c) {
+                if (($c['sys_id'] ?? '') === $confSysId) { $confirmation = $c; break; }
+            }
+        }
+
+        if (!$confirmation || ($confirmation['share_token'] ?? '') === '' || !hash_equals($confirmation['share_token'], $shareToken)) {
+            ob_clean();
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => 'This link is invalid or has expired.']);
+            exit;
+        }
+
+        $booking = null;
+        foreach (($row['at_bookings'] ?? []) as $b) {
+            if (($b['sys_id'] ?? '') === ($confirmation['booking_sys_id'] ?? '')) { $booking = $b; break; }
+        }
+
+        $linkedTravelers = [];
+        $workSysIdForTravelers = $row['work_sys_id'] ?? $pubWorkSysId;
+        if ($workSysIdForTravelers) {
+            $wStmt = $pdo->prepare("SELECT traveler_sys_ids FROM works WHERE sys_id = ? LIMIT 1");
+            $wStmt->execute([$workSysIdForTravelers]);
+            $wRow = $wStmt->fetch(PDO::FETCH_ASSOC);
+            if ($wRow && !empty($wRow['traveler_sys_ids'])) {
+                $linkedTravelers = json_decode($wRow['traveler_sys_ids'], true) ?: [];
+            }
+        }
+
+        ob_clean();
+        echo json_encode([
+            'status'            => 'success',
+            'confirmation'      => $confirmation,
+            'booking'           => $booking,
+            'linked_travelers'  => $linkedTravelers,
+            'task_sys_id'       => $row['task_sys_id'] ?? null,
+            'work_sys_id'       => $row['work_sys_id'] ?? null,
         ]);
         exit;
     }
@@ -773,6 +993,62 @@ try {
         exit;
     }
 
+    // preview_extract_confirmed_ticket_file — confirm-air-ticket.php's
+    // Mode A Step 1 (upload). Same pre-Work-gate placement and the same
+    // "extract now, decide what to do with it later" shape as
+    // preview_extract_booking_file just above, for the same reason: no
+    // Work/Quotation/Booking/Confirmation exists yet at the moment this
+    // file is uploaded — the standalone Add Confirmed Ticket flow only
+    // creates all four once the user reviews the extracted data and hits
+    // Save (see cfSaveConfirmedTicket in confirm-air-ticket.php, which
+    // composes save_booking + update_booking_status + add_to_confirmation
+    // + update_confirmation — no single new "create everything" action).
+    //
+    // Uses ITS OWN prompt (_confirmedTicketCopyPrompt() below) rather than
+    // reusing _bookingCopyPrompt() as-is: that prompt explicitly says
+    // "Do NOT extract ticket numbers — bookings never carry ticket numbers
+    // at this stage", because it's written for PRE-ticketing Booking Copy
+    // documents. A Confirmed Ticket upload is the OPPOSITE case — an
+    // already-issued ticket/confirmation document that DOES carry ticket
+    // numbers (and sometimes seats) — so reusing that prompt unmodified
+    // would silently defeat the whole point of this feature (the user's
+    // original requirement was that ticket numbers get extracted
+    // automatically). The new prompt is the same booking-level schema
+    // PLUS passengers[].ticket_number/seat, using the same matching
+    // guidance already proven in extract_conf_tickets's own prompt
+    // (one ticket number for multiple passengers vs. one each).
+    if ($action === 'preview_extract_confirmed_ticket_file') {
+        if (empty($_FILES['file'])) throw new Exception('No file uploaded');
+
+        require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+
+        $saved     = previewBookingFile(['php_file' => $_FILES['file']]);
+        $tempLocal = $saved['_temp_local'];
+        $mimeType  = $saved['mime_type'];
+
+        $extractedData = null;
+        try {
+            $isImage = str_starts_with($mimeType, 'image/');
+            $isPdf   = $mimeType === 'application/pdf';
+            if ($isImage || $isPdf) {
+                $extractedData = geminiCallWithFile($tempLocal, $mimeType, _confirmedTicketCopyPrompt(), 8192);
+            }
+        } catch (Exception $aiErr) {
+            error_log('[preview_extract_confirmed_ticket_file AI] ' . $aiErr->getMessage());
+        }
+
+        ob_clean();
+        echo json_encode([
+            'status'         => 'success',
+            'temp_token'     => $saved['temp_token'],
+            'file_name'      => $saved['name'],
+            'mime_type'      => $mimeType,
+            'extracted'      => $extractedData !== null,
+            'extracted_data' => $extractedData,
+        ]);
+        exit;
+    }
+
     // verify_client_copy — re-run the client-copy vs. current-form-data AI
     // comparison on an already-uploaded pending file (no re-upload needed),
     // using THIS moment's form fields. Runs before the work_sys_id gate for
@@ -851,8 +1127,16 @@ try {
                 $context,
                 400
             );
-            if (is_array($result) && !empty($result['titles']) && is_array($result['titles'])) {
-                $titles = array_values(array_filter(array_map('strval', $result['titles'])));
+            // geminiJSON() returns ['success' => true, 'data' => [...]] on
+            // success, or ['success' => false, 'error' => '...'] on failure
+            // — titles live under $result['data']['titles'], NOT
+            // $result['titles'] directly (that key never existed, which is
+            // why this silently produced zero suggestions every time,
+            // with no error ever logged).
+            if (!empty($result['success']) && !empty($result['data']['titles']) && is_array($result['data']['titles'])) {
+                $titles = array_values(array_filter(array_map('strval', $result['data']['titles'])));
+            } elseif (empty($result['success'])) {
+                error_log('[suggest_work_titles AI] ' . ($result['error'] ?? 'unknown error'));
             }
         } catch (Exception $aiErr) {
             error_log('[suggest_work_titles AI] ' . $aiErr->getMessage());
@@ -1261,11 +1545,24 @@ try {
                 'meal'              => $body['meal']              ?? '',
                 'seat'              => $body['seat']              ?? '',
                 'ticket_nos'       => $body['ticket_nos']       ?? [],
+                // Raw passenger names as extracted from the uploaded Booking
+                // Copy document itself — kept on the booking regardless of
+                // whether anyone has linked/added a real Traveler record to
+                // the Work. Used as a fallback source of real names for the
+                // generated ticket (mapBookingToTicketData below) so it
+                // doesn't always show "(traveler not yet linked)" just
+                // because no Traveler profile exists in the system yet.
+                'extracted_passengers' => $body['extracted_passengers'] ?? [],
                 'segments_json'    => $body['segments_json']    ?? [],
                 'pax'              => $body['pax']              ?? [],
                 'pricing_json'     => $body['pricing_json']     ?? [],
                 'raw_input'        => $body['raw_input']        ?? '',
                 'copy_text'        => $body['copy_text']        ?? '',
+                // Group 2 — currency (new on bookings; existed on
+                // quotations before) + is_domestic flag (brand new,
+                // independent of 'type' GDS/SOTO — combinable with either).
+                'currency'         => strtoupper(trim($body['currency'] ?? 'BDT')) ?: 'BDT',
+                'is_domestic'      => (bool)($body['is_domestic'] ?? false),
                 'gross_fare'       => (float)($body['gross_fare']    ?? 0),
                 'net_fare'         => (float)($body['net_fare']      ?? 0),
                 'total_payable'    => (float)($body['total_payable'] ?? 0),
@@ -1409,6 +1706,15 @@ try {
                     if (isset($body['arrival_terminal']))   $b['arrival_terminal']   = $body['arrival_terminal'];
                     if (isset($body['meal']))               $b['meal']               = $body['meal'];
                     if (isset($body['seat']))               $b['seat']               = $body['seat'];
+                    // Group 2 — currency + Domestic flag, editable here too
+                    // for consistency with every other booking field.
+                    if (isset($body['currency']))      $b['currency']      = strtoupper(trim($body['currency'])) ?: 'BDT';
+                    if (isset($body['is_domestic']))   $b['is_domestic']   = (bool)$body['is_domestic'];
+                    // See save_booking above for why this is carried
+                    // forward independent of Traveler linking.
+                    if (isset($body['extracted_passengers']) && is_array($body['extracted_passengers'])) {
+                        $b['extracted_passengers'] = $body['extracted_passengers'];
+                    }
                     // Pricing-summary show/hide toggle on booking-air-ticket.php —
                     // persisted here so a public/unauthenticated viewer always sees
                     // whatever state an authenticated user last saved (see that
@@ -1642,10 +1948,35 @@ try {
                 }
             }
 
+            // Per-traveler ticket_number/seat (confirmed requirement): seeded
+            // from the Work's own linked-traveler list (works.traveler_sys_ids
+            // — the same list confirmation.js's _loadConfTravelers already
+            // reads) so the Confirmation tab has one row per actual traveler
+            // to fill in, rather than only the flat ticket_nos array. Each
+            // entry starts blank; see upload_conf_ticket_extract below for
+            // how a confirm-file upload fills these in automatically.
+            $confWorkSysId = $row['work_sys_id'] ?? $workSysId;
+            $passengers = [];
+            if ($confWorkSysId) {
+                $wStmt = $pdo->prepare("SELECT traveler_sys_ids FROM works WHERE sys_id = ? LIMIT 1");
+                $wStmt->execute([$confWorkSysId]);
+                $wRow = $wStmt->fetch(PDO::FETCH_ASSOC);
+                $refs = ($wRow && !empty($wRow['traveler_sys_ids'])) ? (json_decode($wRow['traveler_sys_ids'], true) ?: []) : [];
+                foreach ($refs as $r) {
+                    $passengers[] = [
+                        'traveler_sys_id' => $r['traveler_sys_id'] ?? null,
+                        'name'            => $r['name'] ?? '',
+                        'ticket_number'   => '',
+                        'seat'            => '',
+                    ];
+                }
+            }
+
             $newC = [
                 'sys_id'         => _localId($confirmations, 'C'),
                 'booking_sys_id' => $bSysId,
                 'ticket_nos'     => $sourceB['ticket_nos'] ?? [],
+                'passengers'     => $passengers,
                 'files_json'     => [],
                 'note'           => '',
                 'status'         => 'pending',
@@ -1684,6 +2015,33 @@ try {
                     if (isset($body['ticket_nos']))  $c['ticket_nos']  = $body['ticket_nos'];
                     if (isset($body['note']))        $c['note']        = $body['note'];
                     if (isset($body['files_json']))  $c['files_json']  = $body['files_json'];
+                    // Per-traveler ticket_number/seat edits (manual, or
+                    // promoted from an extraction result client-side) —
+                    // whole-array replace, same pattern as ticket_nos/
+                    // files_json above. Client sends the full current array
+                    // back (same shape _loadConfTravelers/confirmation.js
+                    // renders), not a partial patch.
+                    if (isset($body['passengers']) && is_array($body['passengers'])) {
+                        $c['passengers'] = $body['passengers'];
+                    }
+                    // pricing_visible / important_notices (task #75 —
+                    // confirm-air-ticket.php's own Confirm Copy parity
+                    // with booking-air-ticket.php's Booking Copy) — same
+                    // two fields update_booking already supports above,
+                    // stored on the CONFIRMATION object here instead, so
+                    // the Confirm Copy's pricing toggle/notices stay
+                    // independent of the linked Booking's own Booking Copy.
+                    if (isset($body['pricing_visible'])) $c['pricing_visible'] = (bool)$body['pricing_visible'];
+                    if (isset($body['important_notices']) && is_array($body['important_notices'])) {
+                        $c['important_notices'] = $body['important_notices'];
+                    }
+                    // copy_text (task #77 — WhatsApp/PDF share with the
+                    // Client Copy Preview message) — same field name/shape
+                    // as the Booking's own copy_text (save_booking/
+                    // update_booking), stored on the CONFIRMATION object
+                    // here so the Confirm Copy's share message stays
+                    // independent of the linked Booking's own copy_text.
+                    if (isset($body['copy_text'])) $c['copy_text'] = (string)$body['copy_text'];
                     $c['updated_at'] = date('d-m-Y H:i');
                     $c['updated_by'] = $userName;
                     $found = true;
@@ -2087,6 +2445,154 @@ try {
                 'file_name' => $saved['file_name'],
                 'smb_token' => $saved['smb_token'],
                 'extracted' => $extractedData !== null,
+            ]);
+            break;
+        }
+
+        // ── EXTRACT & APPLY per-traveler ticket number + seat ────
+        // Dedicated, narrow extraction — separate from upload_conf_file's
+        // existing full-itinerary extraction above (that one stays
+        // untouched; this is purely additive). Takes the same uploaded
+        // confirm file, asks for ONLY ticket_number + seat per passenger
+        // (cheaper/more focused than the full schema), then matches the
+        // result onto the confirmation's existing passengers[] list
+        // (confirmed matching rule: if the document has only ONE ticket
+        // number but multiple passengers, that one number applies to
+        // every passenger — airlines often issue one number covering a
+        // whole party; if it has multiple numbers, match them to
+        // passengers 1:1 in the order both lists are in). Writes straight
+        // into passengers[] and saves — no separate "review" step, since
+        // confirmation.js's own traveler-list UI (task #68) is still a
+        // normal editable field the user can correct afterward.
+        case 'extract_conf_tickets': {
+            $confSysId = $_POST['conf_sys_id'] ?? '';
+            if (!$confSysId) throw new Exception('conf_sys_id required');
+            if (empty($_FILES['file'])) throw new Exception('No file uploaded');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Air ticket record not found');
+
+            $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+            $confIdx = null;
+            foreach ($confirmations as $i => $c) {
+                if (($c['sys_id'] ?? '') === $confSysId) { $confIdx = $i; break; }
+            }
+            if ($confIdx === null) throw new Exception("Confirmation '{$confSysId}' not found");
+
+            $wSysIdForLock = $row['work_sys_id'] ?? $workSysId;
+            if (_atConfirmationLocked($pdo, $wSysIdForLock, $confSysId)) _atLockedResponse();
+
+            // Reuse the same shared upload helper as upload_conf_file so the
+            // file is saved/SMB'd identically — this action also appends the
+            // raw file to files_json (same as upload_conf_file) so the
+            // confirm file itself is kept as an attachment, not just used
+            // transiently for extraction.
+            require_once __DIR__ . '/../../server/confirmation_file_upload.php';
+            $existingFiles = $confirmations[$confIdx]['files_json'] ?? [];
+            $saved = uploadConfirmationFile($pdo, [
+                'work_sys_id'    => $row['work_sys_id'] ?? $workSysId,
+                'service_slug'   => 'air_ticket',
+                'conf_sys_id'    => $confSysId,
+                'existing_count' => count($existingFiles),
+                'uploaded_by'    => $userName,
+                'php_file'       => $_FILES['file'],
+            ]);
+            $tempLocal = $saved['_temp_local'];
+            $mimeType  = $saved['mime_type'];
+
+            $extractedPassengers = [];
+            try {
+                $isImage = str_starts_with($mimeType, 'image/');
+                $isPdf   = $mimeType === 'application/pdf';
+                if ($isImage || $isPdf) {
+                    $prompt = "Extract ONLY ticket numbers and seat assignments from this airline ticket/confirmation document. Return ONLY valid JSON matching this exact schema:
+
+                    {
+                      \"passengers\": [
+                        {\"name\": \"\", \"ticket_number\": \"\", \"seat\": \"\"}
+                      ]
+                    }
+
+                    RULES:
+                    - List every passenger named on the document, in the order they appear.
+                    - name: full name as printed (e.g. \"SURNAME/GIVEN NAME\" or \"GIVEN NAME SURNAME\" — keep as printed, don't reformat).
+                    - ticket_number: the airline e-ticket number actually printed for that passenger (usually a 13-digit number, sometimes with the airline's 3-digit prefix). If the document shows only ONE ticket number total and multiple passengers, still list that same ticket_number under every passenger — do not leave the others blank just because only one number was printed.
+                    - seat: seat assignment if printed (e.g. \"12A\"); empty string if not shown.
+                    - If NO passengers are identifiable at all, return {\"passengers\": []}.
+                    - Do not invent names, ticket numbers, or seats that are not actually printed on the document.";
+
+                    $result = geminiCallWithFile($tempLocal, $mimeType, $prompt, 1024);
+                    if (is_array($result) && isset($result['passengers']) && is_array($result['passengers'])) {
+                        $extractedPassengers = $result['passengers'];
+                    }
+                }
+            } catch (Exception $aiErr) {
+                error_log('[extract_conf_tickets AI] ' . $aiErr->getMessage());
+            }
+
+            if (file_exists($tempLocal)) unlink($tempLocal);
+
+            // Keep the uploaded file as an attachment too (same files_json
+            // shape upload_conf_file produces), tagged with what this
+            // action itself extracted for traceability.
+            $fileEntry = array_merge($saved, ['extracted_data' => ['passengers' => $extractedPassengers]]);
+            unset($fileEntry['_temp_local']);
+            $confirmations[$confIdx]['files_json'][] = $fileEntry;
+
+            // ── Match extracted passengers onto the confirmation's
+            //    existing passengers[] list ──────────────────────
+            $existingPax = is_array($confirmations[$confIdx]['passengers'] ?? null) ? $confirmations[$confIdx]['passengers'] : [];
+            $ticketNumbers = array_values(array_filter(array_map(
+                fn($p) => trim((string)($p['ticket_number'] ?? '')),
+                $extractedPassengers
+            ), fn($t) => $t !== ''));
+            $uniqueTickets = array_values(array_unique($ticketNumbers));
+
+            if ($existingPax && $ticketNumbers) {
+                if (count($uniqueTickets) === 1) {
+                    // One ticket number covers every passenger on this
+                    // confirmation (confirmed rule above).
+                    $oneTicket = $uniqueTickets[0];
+                    $oneSeat   = trim((string)($extractedPassengers[0]['seat'] ?? ''));
+                    foreach ($existingPax as &$p) {
+                        $p['ticket_number'] = $oneTicket;
+                        // Only apply the single extracted seat if there's
+                        // genuinely one passenger — multiple passengers
+                        // with one ticket number almost never share one
+                        // seat, so don't fan that out.
+                        if (count($existingPax) === 1 && $oneSeat !== '') $p['seat'] = $oneSeat;
+                    }
+                    unset($p);
+                } else {
+                    // Multiple distinct ticket numbers — match 1:1 by
+                    // position (document order vs existing passengers[]
+                    // order), the simplest reliable pairing without named
+                    // matching logic.
+                    foreach ($existingPax as $i => &$p) {
+                        if (isset($extractedPassengers[$i])) {
+                            $tn = trim((string)($extractedPassengers[$i]['ticket_number'] ?? ''));
+                            $st = trim((string)($extractedPassengers[$i]['seat'] ?? ''));
+                            if ($tn !== '') $p['ticket_number'] = $tn;
+                            if ($st !== '') $p['seat'] = $st;
+                        }
+                    }
+                    unset($p);
+                }
+            }
+            $confirmations[$confIdx]['passengers'] = $existingPax;
+
+            $quotations   = is_array($row['at_quotations']) ? $row['at_quotations'] : [];
+            $bookings     = is_array($row['at_bookings'])   ? $row['at_bookings']   : [];
+            $existingMeta = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+            _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+
+            ob_clean();
+            echo json_encode([
+                'status'     => 'success',
+                'file_name'  => $saved['file_name'],
+                'smb_token'  => $saved['smb_token'],
+                'extracted'  => (bool)$extractedPassengers,
+                'passengers' => $existingPax, // updated list, so the client can refresh its UI without a full reload
             ]);
             break;
         }
@@ -2589,6 +3095,48 @@ try {
             // required (booking_sys_id alone is NOT globally unique).
             $ctxParam = $byWork ? ('&w=' . urlencode($workSysId)) : ('&t=' . urlencode($taskSysId));
             $shareUrl = $ip_port . 'pages/booking-air-ticket.php?id=' . urlencode($bookingSysId) . '&token=' . urlencode($bookings[$bIdx]['share_token']) . $ctxParam;
+            $qrCodeUrl  = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' . urlencode($shareUrl);
+
+            ob_clean();
+            echo json_encode([
+                'status'      => 'success',
+                'share_url'   => $shareUrl,
+                'qr_code_url' => $qrCodeUrl,
+            ]);
+            break;
+        }
+
+        // Mirrors get_booking_share_link exactly, for confirmations — see
+        // that case's comment above for the share-link model (random
+        // token, persisted once, no expiry). confirm-air-ticket.php's
+        // Mode B uses the resulting URL.
+        case 'get_confirmation_share_link': {
+            $confSysId = $body['conf_sys_id'] ?? '';
+            if (!$confSysId) throw new Exception('conf_sys_id is required');
+
+            $row = _fetchByContext($pdo, $taskSysId, $workSysId);
+            if (!$row) throw new Exception('Air ticket record not found');
+
+            $confirmations = is_array($row['at_confirmations']) ? $row['at_confirmations'] : [];
+            $cIdx = null;
+            foreach ($confirmations as $i => $c) {
+                if (($c['sys_id'] ?? '') === $confSysId) { $cIdx = $i; break; }
+            }
+            if ($cIdx === null) throw new Exception('Confirmation not found');
+
+            if (empty($confirmations[$cIdx]['share_token'])) {
+                $confirmations[$cIdx]['share_token'] = bin2hex(random_bytes(16));
+                $quotations   = is_array($row['at_quotations']) ? $row['at_quotations'] : [];
+                $bookings     = is_array($row['at_bookings'])   ? $row['at_bookings']   : [];
+                $existingMeta = json_encode($row['meta_data'], JSON_UNESCAPED_UNICODE);
+                _saveRowFull($pdo, $byWork ? $workSysId : $taskSysId, $quotations, $bookings, $confirmations, $existingMeta, $userName, $byWork);
+            }
+
+            $ip_port = @file_get_contents(__DIR__ . '/../../ippath.txt');
+            if (empty($ip_port)) $ip_port = 'http://103.104.219.3:898';
+            $ip_port  = rtrim($ip_port, '/') . '/';
+            $ctxParam = $byWork ? ('&w=' . urlencode($workSysId)) : ('&t=' . urlencode($taskSysId));
+            $shareUrl = $ip_port . 'pages/confirm-air-ticket.php?id=' . urlencode($confSysId) . '&token=' . urlencode($confirmations[$cIdx]['share_token']) . $ctxParam;
             $qrCodeUrl  = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' . urlencode($shareUrl);
 
             ob_clean();

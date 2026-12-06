@@ -178,11 +178,11 @@ window._gdsHtml = function _gdsHtml(data, pfx) {
             <button onclick="atGdsAddFare('${pfx}')" class="text-xs text-indigo-500 hover:text-indigo-700 font-semibold"><i class="fas fa-plus mr-1"></i>Add Fare</button>
         </div>
         <div class="overflow-x-auto rounded-xl border border-gray-100">
-            <div style="min-width:1100px">
+            <div style="min-width:1230px">
                 <div class="grid gap-2 px-3 py-2 bg-gray-50 text-[10px] font-bold uppercase text-gray-400"
-                    style="grid-template-columns:65px 50px 105px 95px 105px 95px 95px 95px 105px 125px 130px 44px">
+                    style="grid-template-columns:65px 50px 105px 95px 105px 95px 95px 95px 105px 125px 125px 130px 44px">
                     <div>Type</div><div>Pax</div><div>Base</div><div>Taxes</div><div>Gross</div>
-                    <div>A(Comm)</div><div>B(Govt)</div><div>IATA</div><div>Net</div><div>Payable</div><div>Total</div><div></div>
+                    <div>A(Comm)</div><div>B(Govt)</div><div>IATA</div><div>Net</div><div>Total Net</div><div>Payable</div><div>Total Payable</div><div></div>
                 </div>
                 <div id="at-${pfx}-fares-area" class="divide-y divide-gray-50">${_gdsFaresArea(pfx)}</div>
             </div>
@@ -252,7 +252,7 @@ window._gdsSegsArea = function _gdsSegsArea(pfx) {
 window._at.gdsFaresArea = function _gdsFaresArea(pfx) {
     if (!window._at.gdsFares.length) return `<div class="text-center py-4 text-gray-300 text-xs">No fares. Process GDS or Add.</div>`;
     return window._at.gdsFares.map((f,i) => `
-    <div class="grid gap-2 px-3 py-2 items-center" style="grid-template-columns:65px 50px 105px 95px 105px 95px 95px 95px 105px 125px 130px 44px">
+    <div class="grid gap-2 px-3 py-2 items-center" style="grid-template-columns:65px 50px 105px 95px 105px 95px 95px 95px 105px 125px 125px 130px 44px">
         <input class="gds-input at-fare-field" data-pfx="${pfx}" data-idx="${i}" data-key="type" value="${_e(f.type??'ADT')}">
         <input class="gds-input at-fare-field" data-pfx="${pfx}" data-idx="${i}" data-key="pax" data-numeric="1" value="${+(f.pax??1)}">
         <input class="gds-input at-fare-field" data-pfx="${pfx}" data-idx="${i}" data-key="base_fare" data-numeric="1" value="${+(f.base_fare??0)}">
@@ -262,6 +262,7 @@ window._at.gdsFaresArea = function _gdsFaresArea(pfx) {
         <input class="gds-input bg-gray-50" readonly data-fare-ro="govt_tax_b" data-pfx="${pfx}" data-idx="${i}" value="${+(f.govt_tax_b??0)}">
         <input class="gds-input at-fare-field" data-pfx="${pfx}" data-idx="${i}" data-key="iata_charge" data-numeric="1" value="${+(f.iata_charge??0)}">
         <input class="gds-input bg-gray-50 font-semibold" readonly data-fare-ro="net_fare" data-pfx="${pfx}" data-idx="${i}" value="${+(f.net_fare??0)}">
+        <input class="gds-input bg-blue-50 font-bold text-blue-700" readonly data-fare-ro="total_net" data-pfx="${pfx}" data-idx="${i}" value="BDT ${_fmtN(+(f.total_net??0))}/-">
         <input class="gds-input border-2 border-green-400 font-bold text-green-700 at-fare-payable" data-pfx="${pfx}" data-idx="${i}" value="${+(f.payable??0)}">
         <input class="gds-input bg-green-50 font-bold text-green-700" readonly data-fare-ro="total_payable" data-pfx="${pfx}" data-idx="${i}" value="BDT ${_fmtN(+(f.total_payable??0))}/-">
         <button class="at-fare-rm text-red-400 hover:text-red-600 text-xs" data-pfx="${pfx}" data-idx="${i}"><i class="fas fa-trash"></i></button>
@@ -341,7 +342,7 @@ function _gdsCalcFare(pfx, idx, forceReset) {
     // যদি non-BDT currency কিন্তু rate এখনো দেওয়া হয়নি — calculate করব না
     if (currency !== 'BDT' && convRate === 0) {
         f.commission_a = 0; f.govt_tax_b = 0; f.net_fare = 0;
-        f.payable = 0; f.total_payable = 0;
+        f.payable = 0; f.total_payable = 0; f.total_net = 0;
         return;
     }
 
@@ -369,6 +370,8 @@ function _gdsCalcFare(pfx, idx, forceReset) {
     }
     // TOTAL = PAYABLE × pax
     f.total_payable = +(f.payable||0) * +(f.pax||1);
+    // TOTAL NET = NET FARE × pax (vendor-side cost across all pax of this row)
+    f.total_net = +(f.net_fare||0) * +(f.pax||1);
 }
 
 function _gdsUpdateRo(pfx, idx) {
@@ -384,6 +387,7 @@ function _gdsUpdateRo(pfx, idx) {
     const gt=sel('govt_tax_b');   if(gt) gt.value=f.govt_tax_b;
     const nf=sel('net_fare');     if(nf) nf.value=f.net_fare;
     const currNote = (f.currency && f.currency !== 'BDT') ? ` (${f.currency}→BDT ×${f.conv_rate})` : '';
+    const tn=sel('total_net');     if(tn) tn.value=`BDT ${_fmtN(f.total_net)}/-${currNote}`;
     const tp=sel('total_payable'); if(tp) tp.value=`BDT ${_fmtN(f.total_payable)}/-${currNote}`;
 }
 
@@ -420,7 +424,7 @@ window.atGdsAddSeg = function(pfx) {
 };
 window.atGdsAddFare = function(pfx) {
     const iata = +(document.getElementById(`at-${pfx}-iata`)?.value ?? 0);
-    window._at.gdsFares.push({ type:'ADT', pax:1, base_fare:0, taxes:0, gross_fare:0, commission_a:0, govt_tax_b:0, iata_charge:iata, net_fare:0, payable:0, payable_edited:false, total_payable:0 });
+    window._at.gdsFares.push({ type:'ADT', pax:1, base_fare:0, taxes:0, gross_fare:0, commission_a:0, govt_tax_b:0, iata_charge:iata, net_fare:0, payable:0, payable_edited:false, total_payable:0, total_net:0 });
     const a=document.getElementById(`at-${pfx}-fares-area`); if(a) a.innerHTML=window._at.gdsFaresArea(pfx);
 };
 
@@ -498,12 +502,13 @@ function _gdsNormalizeSegs(segs) {
     }));
 }
 function _gdsNormalizeFares(fares) {
-    if (!Array.isArray(fares)||!fares.length) return [{type:'ADT',pax:1,base_fare:0,taxes:0,gross_fare:0,commission_a:0,govt_tax_b:0,iata_charge:0,net_fare:0,payable:0,payable_edited:false,total_payable:0}];
+    if (!Array.isArray(fares)||!fares.length) return [{type:'ADT',pax:1,base_fare:0,taxes:0,gross_fare:0,commission_a:0,govt_tax_b:0,iata_charge:0,net_fare:0,payable:0,payable_edited:false,total_payable:0,total_net:0}];
     return fares.map(f => ({
         type:f.type||'ADT', pax:+(f.pax||1), base_fare:+(f.base_fare||0), taxes:+(f.taxes||0),
         gross_fare:+(f.gross_fare||0), commission_a:+(f.commission_a||0), govt_tax_b:+(f.govt_tax_b||0),
         iata_charge:+(f.iata_charge||0), net_fare:+(f.net_fare||0), payable:+(f.payable||0),
         payable_edited:!!(f.payable_edited), total_payable:+(f.total_payable||0),
+        total_net:+(f.total_net||0) || (+(f.net_fare||0) * +(f.pax||1)),
     }));
 }
 
@@ -1154,6 +1159,12 @@ window.atSaveQ = async function(pfx) {
         body.gross_fare    = body.pricing_json.reduce((s,f) => s+(f.gross_fare??0)*(f.pax??1), 0);
         body.net_fare      = window._at.gdsFares.reduce((s,f) => s+(f.net_fare??0)*(f.pax??1), 0);
         body.total_payable = window._at.gdsFares.reduce((s,f) => s+(f.total_payable??0), 0);
+        // Total Net = vendor cost across all pax (net_fare already carries this
+        // same grand-total value — total_net is just the explicit, clearly-named
+        // alias so card/list views can show "Total Net" next to "Total Payable"
+        // without anyone having to remember that `net_fare` on the saved record
+        // is already the grand total, not a per-pax figure).
+        body.total_net     = body.net_fare;
         // Client selling price = payable × (1 + markup%)
         const markupPct = body.markup_pct / 100;
         body.client_total = Math.round(body.total_payable * (1 + markupPct));

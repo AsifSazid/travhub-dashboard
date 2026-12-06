@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+// permission-test line #2 — verifying the inotify watcher auto-fixes permission, 2026-12-03
 
 $ip_port = @file_get_contents('../ippath.txt');
 if (empty($ip_port)) {
