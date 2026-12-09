@@ -2,6 +2,7 @@
 session_start();
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 
 header('Content-Type: application/json');
@@ -71,7 +72,7 @@ try {
     if (!$account) throw new Exception('Account insert verification failed');
 
     /* ── Opening balance statement ── */
-    $stmtIds  = generateIDs('ac_banking_stmts');
+    $stmtIds  = generateV3IDs($pdo, 'ac_banking_stmts');
     $stmtMeta = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
     $today    = (new DateTime('now', new DateTimeZone('Asia/Dhaka')))->format('Y-m-d H:i:s');
 

@@ -9,6 +9,7 @@ session_start();
 
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 
 header('Content-Type: application/json');
@@ -50,7 +51,7 @@ if (!$clientId) {
 try {
     $pdo->beginTransaction();
 
-    $feUUIDs = generateIDs('financial_entries');
+    $feUUIDs = generateV3IDs($pdo, 'financial_entries');
     $feMeta  = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
 
     // related_type=1 (client + debit = sale)

@@ -10,6 +10,7 @@
 session_start();
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require '../../server/finance_helpers.php';
 
@@ -92,7 +93,7 @@ if (isInstrumentMethod($transferMethod)) {
     $instNo          = $transferMethod === 'cheque' ? $chequeNo          : $bftnNo;
 
     try {
-        $instIds  = generateIDs('AIT');
+        $instIds  = generateV3IDs($pdo, 'ac_instrument_tracking');
         $instMeta = buildMetaData(null, $userName);
 
         $pdo->prepare("
@@ -198,7 +199,7 @@ try {
     }
 
     /* 3. ac_banking_stmts — ref column এ পরে receive sys_id UPDATE করবো */
-    $stmtIds  = generateIDs('ac_banking_stmts');
+    $stmtIds  = generateV3IDs($pdo, 'ac_banking_stmts');
     $stmtMeta = buildMetaData(null, $userName);
     $pdo->prepare("
         INSERT INTO ac_banking_stmts
@@ -229,7 +230,7 @@ try {
     // Main receive entry — শুধু invoice mode এ (no sale selection) একটা summary entry
     // hasSelection থাকলে applyPaymentToSales() ই sale-wise entries করে দিয়েছে — duplicate হবে না
     if (!$isAdvance && !$hasSelection && $invoiceId) {
-        $mainRcvIds = generateIDsSafe('financial_entries');
+        $mainRcvIds = generateV3IDs($pdo, 'financial_entries');
         $rcvMeta2   = buildMetaData(null, $userName);
         $pdo->prepare("
             INSERT INTO financial_entries
@@ -270,7 +271,7 @@ try {
     /* 6. Advance (no selection) */
     $advanceSysId = null;
     if ($isAdvance) {
-        $advIds  = generateIDs('financial_entries');
+        $advIds  = generateV3IDs($pdo, 'financial_entries');
         $advMeta = buildMetaData(null, $userName);
         $pdo->prepare("
             INSERT INTO financial_entries
@@ -298,7 +299,36 @@ try {
         );
     }
 
-    /* 8. Backdated recalc */
+    /* 8. Double-entry: matching bank_account leg in financial_entries
+     * (fixes loophole — this file previously only wrote the client-side
+     * leg (rt=3 receivable, rt=6 advance, rt=7 baksheesh) into
+     * financial_entries, with the real cash movement tracked only in
+     * ac_banking/ac_banking_stmts. That left financial_entries unbalanced
+     * for trial-balance purposes. The bank leg below covers the FULL
+     * $receiveAmount in one row — receivable-clear + advance + any
+     * overpayment/baksheesh all landed in the bank in this single
+     * transaction, so one leg balances all of them together. )
+     */
+    $bankLegSysId = null;
+    if ($receiveAmount > 0.009) {
+        $bankIds  = generateV3IDs($pdo, 'financial_entries');
+        $bankMeta = buildMetaData(null, $userName);
+        $pdo->prepare("
+            INSERT INTO financial_entries
+            (uuid, sys_id, user_sys_id, user_name, user_type, account_head, vendor_type,
+             date, purpose, type, related_type,
+             is_paid, is_partial, is_discounted, amount, ref, meta_data)
+            VALUES (?, ?, ?, ?, 'account', 'bank_account', 1, ?, ?, 'debit', 3, 1, 0, 0, ?, ?, ?)
+        ")->execute([
+            $bankIds['uuid'], $bankIds['sys_id'],
+            $accountId, $accountName,
+            $transactionDate, $particular ?: "Receive from {$clientName}",
+            $receiveAmount, $stmtSysId, $bankMeta
+        ]);
+        $bankLegSysId = $bankIds['sys_id'];
+    }
+
+    /* 9. Backdated recalc */
     if (!$isHistorical && $daysDiff > 0) {
         recalculateBalances($pdo, $accountId, $transactionDate);
     }
@@ -318,6 +348,7 @@ try {
         'overpayment_action' => $overpaymentAction,
         'data' => [
             'bank_stmt_id'      => $stmtSysId,
+            'bank_leg_entry_id' => $bankLegSysId,
             'receive_entry_ids' => $rcvEntryIds,
             'discount_entry_id' => $discountSysId,
             'advance_entry_id'  => $advanceSysId,

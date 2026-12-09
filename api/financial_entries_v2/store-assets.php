@@ -22,6 +22,7 @@ require_once '../../server/permissions.php';
 requireFullAccountingAccess($pdo, true);
 require '../../server/uuid_with_system_id_generator.php';
 require_once '../../server/sys_id_generator_v2.php';
+require_once '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require_once '../../server/finance_helpers.php'; // resolveAccountHeadFromCategory()
 
@@ -98,7 +99,7 @@ try {
 
     function _insertFinancialEntry(PDO $pdo, array $f): string
     {
-        $ids  = generateV2IDs($pdo, 'financial_entries');
+        $ids  = generateV3IDs($pdo, 'financial_entries');
         $meta = buildMetaData(null, $f['user_name_actor']);
         $pdo->prepare("
             INSERT INTO financial_entries (
@@ -124,7 +125,7 @@ try {
         return $ids['sys_id'];
     }
 
-    $groupId = generateV2SysId($pdo, 'financial_entries');
+    $groupId = generateV3SysId($pdo, 'financial_entries');
     $baseRow = ['date' => $date, 'purpose' => $purpose, 'ref' => $ref, 'user_name_actor' => $userName, 'group_id' => $groupId];
 
     // Fixed Asset: debit (asset value recognized)

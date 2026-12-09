@@ -303,6 +303,57 @@ function taskIdForFinancialEntry(PDO $pdo, string $entrySysId): ?string
 }
 
 
+/**
+ * Director Dashboard visibility gate.
+ *
+ * Per the user's explicit rule: a director who logs in can, by default,
+ * see ONLY their own profile/investment/dividend data. They can see the
+ * full Directors Dashboard (every director's data together) ONLY if a
+ * super-admin has explicitly granted them 'director_dashboard_view'.
+ *
+ * This reuses the same employee_permissions table/grant mechanism as the
+ * accounting permissions above (the column is a generic employee_sys_id,
+ * and a director's sys_id, e.g. DIR-31J2601, fits it the same way an
+ * EMP-xxx id does) -- no schema change needed, just a new key.
+ *
+ * role='0' (super-admin) always passes, same convention as canAccess().
+ */
+function canViewFullDirectorsDashboard(PDO $pdo, ?string $directorSysId = null): bool
+{
+    if ((string)($_SESSION['role'] ?? '') === '0') {
+        return true;
+    }
+
+    $directorSysId = $directorSysId ?? ($_SESSION['user_id'] ?? '');
+    if (!$directorSysId) return false;
+
+    $stmt = $pdo->prepare("
+        SELECT 1 FROM employee_permissions
+        WHERE employee_sys_id = ? AND permission_key = 'director_dashboard_view' AND revoked_at IS NULL
+        LIMIT 1
+    ");
+    $stmt->execute([$directorSysId]);
+    return (bool)$stmt->fetchColumn();
+}
+
+/**
+ * Put at the top of any director-dashboard endpoint that returns data for
+ * MULTIPLE directors at once. If the caller isn't allowed to see the full
+ * dashboard, this narrows $_GET/$_POST intent rather than just blocking --
+ * callers should prefer checking canViewFullDirectorsDashboard() directly
+ * and falling back to "only my own data" instead of a hard 403, since a
+ * director hitting their own dashboard URL should still see their own
+ * numbers, just not everyone else's.
+ *
+ * Use this only for endpoints that have NO legitimate single-director
+ * reading (e.g. a company-wide summary) -- those should hard-deny.
+ */
+function requireFullDirectorsDashboardAccess(PDO $pdo, bool $isApi = true): void
+{
+    if (canViewFullDirectorsDashboard($pdo)) return;
+    denyAccess($isApi, 'You do not have permission to view the full Directors Dashboard. Contact a super-admin if you need this.');
+}
+
 /** Shared "no" response so every check words its refusal the same way. */
 function denyAccess(bool $isApi, string $apiMessage, string $pageMessage = 'You do not have permission to view this page.'): void
 {

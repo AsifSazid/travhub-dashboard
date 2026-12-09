@@ -6,6 +6,7 @@ require '../../server/db_connection.php';
 require_once '../../server/permissions.php';
 require '../../server/uuid_with_system_id_generator.php';
 require_once '../../server/sys_id_generator_v2.php';
+require_once '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require_once '../../server/finance_helpers.php';
 
@@ -125,7 +126,7 @@ try {
     /* ── Insert one row helper ── */
     function _insertFE(PDO $pdo, array $f): string
     {
-        $ids  = generateV2IDs($pdo, 'financial_entries');
+        $ids  = generateV3IDs($pdo, 'financial_entries');
         $meta = buildMetaData(null, $f['actor']);
         $pdo->prepare("
             INSERT INTO financial_entries (
@@ -158,7 +159,7 @@ try {
         return $ids['sys_id'];
     }
 
-    $gid  = generateV2SysId($pdo, 'financial_entries');
+    $gid  = generateV3SysId($pdo, 'financial_entries');
     $eids = [];
 
     $base = [

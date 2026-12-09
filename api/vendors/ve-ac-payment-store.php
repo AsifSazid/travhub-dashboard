@@ -5,6 +5,7 @@
 session_start();
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require '../../server/finance_helpers.php';
 
@@ -65,7 +66,7 @@ if ($txnDt >= $cutoff && isInstantMethod($transferMethod) && (!$accountId || !$a
 /* ===== INSTRUMENT ===== */
 if (isInstrumentMethod($transferMethod)) {
     try {
-        $instIds  = generateIDs('AIT');
+        $instIds  = generateV3IDs($pdo, 'ac_instrument_tracking');
         $instMeta = buildMetaData(null, $userName);
         $instAccountName = $transferMethod === 'cheque' ? $chequeAccountName : $bftnAccountName;
         $instBankName    = $transferMethod === 'cheque' ? $bankName          : $eftBankName;
@@ -156,7 +157,7 @@ try {
             $useAmt = min((float)$adv['amount'], $remaining);
 
             // Advance credit entry (consume)
-            $advIds  = generateIDsSafe('financial_entries');
+            $advIds  = generateV3IDs($pdo, 'financial_entries');
             $advMeta = buildMetaData(null, $userName);
             $pdo->prepare("
                 INSERT INTO financial_entries
@@ -202,7 +203,7 @@ try {
     }
 
     /* ===== 6. ac_banking_stmts ===== */
-    $stmtIds  = generateIDsSafe('ac_banking_stmts');
+    $stmtIds  = generateV3IDs($pdo, 'ac_banking_stmts');
     $stmtMeta = buildMetaData(null, $userName);
     $pdo->prepare("
         INSERT INTO ac_banking_stmts
@@ -256,7 +257,7 @@ try {
     }
 
     /* ===== 8. Single rt=4 payment entry ===== */
-    $payIds  = generateIDsSafe('financial_entries');
+    $payIds  = generateV3IDs($pdo, 'financial_entries');
     $payMeta = buildMetaData(null, $userName);
     $payRef  = !empty($selectedPurchaseIds) ? json_encode(array_values($selectedPurchaseIds)) : $stmtSysId;
     $isPartial = !empty($selectedPurchaseIds) && ($cashToClear < $totalRemaining - 0.009);
@@ -302,7 +303,33 @@ try {
         );
     }
 
-    /* ===== 11. Backdated recalc ===== */
+    /* ===== 11. Double-entry: matching bank_account leg in financial_entries
+     * (fixes loophole — this file previously only wrote the vendor-side
+     * leg (rt=4 payment, rt=6 advance-used) into financial_entries, with
+     * the real cash movement tracked only in ac_banking/ac_banking_stmts.
+     * The bank leg below covers the FULL $amount in one row — it balances
+     * the rt=4 payment leg(s) above in this same transaction. )
+     */
+    $bankLegSysId = null;
+    if ($amount > 0.009) {
+        $bankIds  = generateV3IDs($pdo, 'financial_entries');
+        $bankMeta = buildMetaData(null, $userName);
+        $pdo->prepare("
+            INSERT INTO financial_entries
+            (uuid, sys_id, user_sys_id, user_name, user_type, account_head, vendor_type,
+             date, purpose, type, related_type,
+             is_paid, is_partial, is_discounted, amount, ref, meta_data)
+            VALUES (?, ?, ?, ?, 'account', 'bank_account', 1, ?, ?, 'credit', 4, 1, 0, 0, ?, ?, ?)
+        ")->execute([
+            $bankIds['uuid'], $bankIds['sys_id'],
+            $accountId, $accountName,
+            $transactionDate, $particular ?: "Payment to {$vendorName}",
+            $amount, $stmtSysId, $bankMeta
+        ]);
+        $bankLegSysId = $bankIds['sys_id'];
+    }
+
+    /* ===== 12. Backdated recalc ===== */
     if (!$isHistorical && $daysDiff > 0) {
         recalculateBalances($pdo, $accountId, $transactionDate);
     }
@@ -335,6 +362,7 @@ try {
         'remaining_due'     => $totalDue,
         'data' => [
             'bank_stmt_id'      => $stmtSysId,
+            'bank_leg_entry_id' => $bankLegSysId,
             'payment_entry_id'  => $payIds['sys_id'],
             'payment_entry_ids' => [$payIds['sys_id']],
             'discount_entry_id' => $discountSysId,

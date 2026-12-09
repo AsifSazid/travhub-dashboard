@@ -2,13 +2,20 @@
 // GET /api/directors/get-all.php
 // Returns all directors with computed investment & ownership
 
+session_start();
 require_once '../../server/db_connection.php';
 require_once '../../server/director-calculation.php';
+require_once '../../server/permissions.php';
 jsonHeaders();
 
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     sendError('Method not allowed', 405);
 }
+
+// This endpoint returns every director's investment/ownership together --
+// that's the "full Directors Dashboard" view, so it needs the explicit
+// director_dashboard_view grant (or super-admin / role '0').
+requireFullDirectorsDashboardAccess($pdo, true);
 
 try {
     // $pdo variable-ti db_connection.php theke ashche

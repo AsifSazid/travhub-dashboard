@@ -1,13 +1,21 @@
 <?php
-// api/invoices/update-invoice-status.php — v4 FIXED
-// Fix: applyPaymentToSales() এ cash আর advance আলাদাভাবে apply করা হচ্ছে
+// api/invoices/update-invoice-status.php — v5
+// v4: applyPaymentToSales() এ cash আর advance আলাদাভাবে apply করা হচ্ছে
+// v5 (2026-12-08): Transfer Method unified with Director module's classification
+// (cash/npsb/bftn = instant, rtgs/eft/cheque/gateway = instrument — previously only
+// cheque/bftn-eft were instrument here) + optional bank charge (charge_amount /
+// charge_borne_by: 'client' | 'company'). NOTE: this file's due/paid tracking is
+// invoice-native (invoices.total_amount/paid_amount/due_amount columns) — NOT the
+// client aggregate-due redesign used in cl-ac-receive-store.php — so that logic is
+// untouched here; only the transfer-method classification and charge handling are new.
 
 session_start();
 header('Content-Type: application/json');
 require_once '../../server/db_connection.php';
 require_once '../../server/uuid_with_system_id_generator.php';
 require_once '../../server/generate_meta_data.php';
-require_once '../../server/finance_helpers.php';
+require_once '../../server/finance_helpers.php';       // genIsInstantMethod/genIsInstrumentMethod/genMethodHasCharge/genValidateTransferMethod
+require_once '../../server/director-calculation.php';  // recordBankCharge() — generic, takes $sourceModule
 
 $input      = json_decode(file_get_contents("php://input"), true);
 $invoice_id = $input['invoice_id']       ?? '';
@@ -23,7 +31,7 @@ try {
     $stmt = $pdo->prepare("SELECT * FROM invoices WHERE sys_id = ?");
     $stmt->execute([$invoice_id]);
     $invoice = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$invoice) {
         echo json_encode(['success' => false, 'message' => 'Invoice not found']);
         exit;
@@ -72,6 +80,7 @@ try {
         $withDiscount       = isset($input['with_discount']) ? (bool) $input['with_discount'] : false;
         $discountAmount     = (float) ($input['discount_amount'] ?? 0);
         $discountParticular = $input['discount_particular'] ?? '';
+        $discountReferredBy = $input['discount_referred_by'] ?? null;
         $chequeNo           = $input['chequeNo'] ?? '';
         $chequeDate         = $input['chequeDate'] ?? '';
         $chequeAccountName  = $input['chequeAccountName'] ?? '';
@@ -80,6 +89,24 @@ try {
         $bftnAccountName    = $input['bftnAccountName'] ?? '';
         $eftBankName        = $input['eftBankName'] ?? '';
         $bftnDate           = $input['bftnDate'] ?? '';
+        // RTGS/Gateway share the same generic fields as EFT below (no dedicated
+        // input set previously existed for them since they weren't instrument
+        // methods before this change).
+        $rtgsNo             = $input['rtgsNo'] ?? ($input['bftnNo'] ?? '');
+        $rtgsAccountName    = $input['rtgsAccountName'] ?? $bftnAccountName;
+        $rtgsBankName       = $input['rtgsBankName'] ?? $eftBankName;
+        $rtgsDate           = $input['rtgsDate'] ?? $bftnDate;
+        $gatewayRef         = $input['gatewayRef'] ?? '';
+        $gatewayProvider    = $input['gatewayProvider'] ?? 'Gateway';
+        $gatewayAccountName = $input['gatewayAccountName'] ?? $accountName;
+        $gatewayDate        = $input['gatewayDate'] ?? date('Y-m-d');
+
+        // ===== BANK CHARGE (new, 2026-12-08) =====
+        // 'client' = client bears it (reduces how much actually lands in the bank
+        // relative to cash_amount); 'company' = company bears it (full cash_amount
+        // lands, charge deducted separately from the deposit account).
+        $chargeAmount  = isset($input['charge_amount']) ? (float) $input['charge_amount'] : 0.0;
+        $chargeBorneBy = $input['charge_borne_by'] ?? null; // 'client' | 'company' | null
 
         $totalPayment = $cashAmount + ($useAdvance ? $advanceAmount : 0) + ($withDiscount ? $discountAmount : 0);
         if ($totalPayment <= 0) {
@@ -87,12 +114,56 @@ try {
             exit;
         }
 
-        /* ===== INSTRUMENT HANDLING ===== */
-        if (isInstrumentMethod($transferMethod)) {
-            $instAccountName = $transferMethod === 'cheque' ? $chequeAccountName : $bftnAccountName;
-            $instBankName    = $transferMethod === 'cheque' ? $bankName : $eftBankName;
-            $instDate        = $transferMethod === 'cheque' ? ($chequeDate ?: date('Y-m-d')) : ($bftnDate ?: date('Y-m-d'));
-            $instNo          = $transferMethod === 'cheque' ? $chequeNo : $bftnNo;
+        /* ===== VALIDATE TRANSFER METHOD + CHARGE =====
+           (2026-12-08) Unified with the Director module's classification:
+           cash/npsb/bftn = instant, rtgs/eft/cheque/gateway = instrument.
+           Previously only cheque/bftn-eft were treated as instrument here, so
+           RTGS/Gateway used to go through as if instant — they now correctly
+           defer to ac_instrument_tracking like the other modules touched this
+           session. Legacy 'bftn-eft' value from any older client code is still
+           accepted and normalized to 'bftn' (instant). */
+        if ($transferMethod === 'bftn-eft') {
+            $transferMethod = 'bftn';
+        }
+        $methodErr = genValidateTransferMethod($transferMethod);
+        if ($methodErr) {
+            echo json_encode(['success' => false, 'message' => $methodErr]);
+            exit;
+        }
+        if ($chargeAmount > 0) {
+            if (!genMethodHasCharge($transferMethod)) {
+                echo json_encode(['success' => false, 'message' => "Transfer method '{$transferMethod}' does not support a bank charge"]);
+                exit;
+            }
+            if (!in_array($chargeBorneBy, ['client', 'company'], true)) {
+                echo json_encode(['success' => false, 'message' => "charge_borne_by must be 'client' or 'company' when a charge amount is given"]);
+                exit;
+            }
+        }
+
+        /* ===== INSTRUMENT HANDLING (RTGS/EFT/Cheque/Gateway) ===== */
+        if (genIsInstrumentMethod($transferMethod)) {
+            if ($transferMethod === 'cheque') {
+                $instAccountName = $chequeAccountName;
+                $instBankName    = $bankName;
+                $instDate        = $chequeDate ?: date('Y-m-d');
+                $instNo          = $chequeNo;
+            } elseif ($transferMethod === 'eft') {
+                $instAccountName = $bftnAccountName;
+                $instBankName    = $eftBankName;
+                $instDate        = $bftnDate ?: date('Y-m-d');
+                $instNo          = $bftnNo;
+            } elseif ($transferMethod === 'rtgs') {
+                $instAccountName = $rtgsAccountName;
+                $instBankName    = $rtgsBankName;
+                $instDate        = $rtgsDate ?: date('Y-m-d');
+                $instNo          = $rtgsNo;
+            } else { // gateway
+                $instAccountName = $gatewayAccountName;
+                $instBankName    = $gatewayProvider;
+                $instDate        = $gatewayDate ?: date('Y-m-d');
+                $instNo          = $gatewayRef;
+            }
 
             $financeData = json_encode([
                 'client_id'          => $clientSysId,
@@ -117,6 +188,18 @@ try {
                     $clientSysId . ' || ' . $clientName, $accountId . ' || ' . $accountName,
                     date('Y-m-d'), $particular, $financeData, $instMeta
                 ]);
+
+                if ($chargeAmount > 0) {
+                    $borneByRef = $chargeBorneBy === 'client' ? $clientSysId : null;
+                    $bankAccountIdForCharge = $chargeBorneBy === 'company' ? $accountId : null;
+                    recordBankCharge(
+                        $pdo, 'invoice_payment', $instIds['sys_id'], $transferMethod, $chargeAmount,
+                        $chargeBorneBy, $borneByRef, $bankAccountIdForCharge,
+                        date('Y-m-d'), 'Pending instrument charge: ' . $particular,
+                        ['instrument_sys_id' => $instIds['sys_id'], 'invoice_id' => $invoice_id]
+                    );
+                }
+
                 echo json_encode(['success' => true, 'message' => 'Instrument recorded. Payment pending clearance.', 'instrument' => ['sys_id' => $instIds['sys_id'], 'status' => 'pending']]);
             } catch (Throwable $e) {
                 echo json_encode(['success' => false, 'message' => 'Instrument store failed: ' . $e->getMessage()]);
@@ -176,18 +259,33 @@ try {
         if ($withDiscount && $discountAmount > 0) {
             $discountUsed = min($discountAmount, $dueAmount - $advanceUsed);
             if ($discountUsed > 0) {
+                // $feIds (the invoice's own sale references) double as the sale-ref
+                // for reporting — an invoice payment is already scoped to one invoice,
+                // so there's no separate "against which sale" selection needed here
+                // (unlike the multi-sale lump-sum receive flow).
                 insertDiscountEntry($pdo, $discountUsed, 'client', $clientSysId, $clientName, $date,
-                    $discountParticular ?: 'Discount: Invoice '.$invoice_id, $feIds, $user_name);
+                    $discountParticular ?: 'Discount: Invoice '.$invoice_id, $feIds, $user_name,
+                    null, $discountReferredBy);
             }
         }
 
-        /* ===== STEP 3: CASH ===== */
+        /* ===== STEP 3: CASH =====
+           Charge handling: when the client bears the charge, the amount that
+           actually lands in the bank is cash_amount − charge (the client's
+           due is still cleared by the full cash_amount though — the charge is
+           a separate cost to them, not a change in what they owed). When the
+           company bears it, the full cash_amount lands in the bank and the
+           charge is deducted as its own extra statement leg below. */
         $remainingDue   = $dueAmount - $advanceUsed - $discountUsed;
         $cashApplicable = min($cashAmount, max(0, $remainingDue));
         $overpayAmount  = max(0, $cashAmount - $cashApplicable);
         $cashReceived   = $cashApplicable;
 
-        if ($cashReceived > 0) {
+        $companyBorneCharge = ($chargeAmount > 0 && $chargeBorneBy === 'company') ? $chargeAmount : 0.0;
+        $clientBorneCharge   = ($chargeAmount > 0 && $chargeBorneBy === 'client')  ? $chargeAmount : 0.0;
+        $bankDeposit = max(0, $cashAmount - $clientBorneCharge); // what actually hits the bank for the cash portion
+
+        if ($cashAmount > 0) {
             $accStmt = $pdo->prepare("SELECT balance FROM ac_banking WHERE sys_id = ?");
             $accStmt->execute([$accountId]);
             $accRow = $accStmt->fetch(PDO::FETCH_ASSOC);
@@ -198,13 +296,44 @@ try {
                 exit;
             }
 
-            $newBalance = (float) $accRow['balance'] + $cashReceived;
+            $newBalance = (float) $accRow['balance'] + $bankDeposit;
             $pdo->prepare("UPDATE ac_banking SET balance = ? WHERE sys_id = ?")->execute([$newBalance, $accountId]);
 
             $sIds  = generateIDsSafe('ac_banking_stmts');
             $sMeta = buildMetaData(null, $user_name);
             $pdo->prepare("INSERT INTO ac_banking_stmts (uuid,sys_id,ledger_db_id,name,date,particular,withdraw,deposit,balance,transfer_method,related_type,meta_data) VALUES(?,?,?,?,?,?,0,?,?,?,1,?)")
-                ->execute([$sIds['uuid'],$sIds['sys_id'],$accountId,$accountName,$date,$particular,$cashReceived,$newBalance,$transferMethod,$sMeta]);
+                ->execute([$sIds['uuid'],$sIds['sys_id'],$accountId,$accountName,$date,$particular,$bankDeposit,$newBalance,$transferMethod,$sMeta]);
+
+            // Charge logging + (if company-borne) its own deducting leg
+            if ($chargeAmount > 0) {
+                $borneByRef = $chargeBorneBy === 'client' ? $clientSysId : null;
+                $bankAccountIdForCharge = $chargeBorneBy === 'company' ? $accountId : null;
+                recordBankCharge(
+                    $pdo, 'invoice_payment', $sIds['sys_id'], $transferMethod, $chargeAmount,
+                    $chargeBorneBy, $borneByRef, $bankAccountIdForCharge,
+                    $date, $particular,
+                    ['invoice_id' => $invoice_id]
+                );
+
+                if ($companyBorneCharge > 0) {
+                    $newBalanceAfterCharge = $newBalance - $companyBorneCharge;
+                    $pdo->prepare("UPDATE ac_banking SET balance = ? WHERE sys_id = ?")
+                        ->execute([$newBalanceAfterCharge, $accountId]);
+
+                    $chargeStmtIds = generateIDsSafe('ac_banking_stmts');
+                    $pdo->prepare("
+                        INSERT INTO ac_banking_stmts
+                        (uuid, sys_id, ledger_db_id, name, date, particular,
+                         withdraw, deposit, balance, transfer_method, related_type, meta_data)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?)
+                    ")->execute([
+                        $chargeStmtIds['uuid'], $chargeStmtIds['sys_id'], $accountId, $accountName, $date,
+                        'Bank charge — ' . strtoupper($transferMethod) . ' (' . $particular . ')',
+                        $companyBorneCharge, $newBalanceAfterCharge, $transferMethod,
+                        buildMetaData(null, $user_name),
+                    ]);
+                }
+            }
         }
 
         /* ===== STEP 4: APPLY CASH TO SALES =====
@@ -216,6 +345,11 @@ try {
          * getSaleRemaining() এ rt=3 count হয় — invoice create এর
          * advance entry (rt=3) already covered, তাই cash apply হলে
          * remaining = due_amount - cash = correct।
+         *
+         * NOTE (2026-12-08): this still uses the FULL $cashReceived (cleared
+         * against the client's due), not $bankDeposit (net of any client-borne
+         * charge) — the client's due is cleared by the full amount; only the
+         * bank-side deposit differs when they bear the charge.
          */
         if (!empty($feIds) && $cashReceived > 0) {
             applyPaymentToSales($pdo, $feIds, $cashReceived, $clientSysId, $clientName, $date, $particular, $user_name);
@@ -261,7 +395,9 @@ try {
             'action'           => $newStatus === 1 ? 'Marked as Paid' : 'Partial Payment',
             'advance_used'     => $advanceUsed,
             'cash_received'    => $cashReceived,
-            'discount_applied' => $discountUsed
+            'discount_applied' => $discountUsed,
+            'charge_amount'    => $chargeAmount,
+            'charge_borne_by'  => $chargeBorneBy,
         ]);
 
         $pdo->prepare("UPDATE invoices SET paid_amount=?,due_amount=?,status=?,meta_data=?,updated_at=NOW() WHERE sys_id=?")
@@ -280,6 +416,8 @@ try {
             'discount'      => $discountUsed,
             'overpayment'   => $overpayAmount,
             'overpay_entry' => $overpayEntrySysId,
+            'charge_amount' => $chargeAmount,
+            'charge_borne_by' => $chargeBorneBy,
             'breakdown'     => [
                 'already_paid'     => $alreadyPaid,
                 'advance_used'     => $advanceUsed,

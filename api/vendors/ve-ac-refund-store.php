@@ -18,6 +18,7 @@ session_start();
 
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 
 header('Content-Type: application/json');
@@ -103,9 +104,9 @@ try {
         }
 
         // financial_entries UUID আগেই generate করি — ac_banking_stmts.ref এ বসাবো
-        $feUUIDs = generateIDs('financial_entries');
+        $feUUIDs = generateV3IDs($pdo, 'financial_entries');
 
-        $stmtUUIDs = generateIDs('ac_banking_stmts');
+        $stmtUUIDs = generateV3IDs($pdo, 'ac_banking_stmts');
         $stmtMeta  = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
         $pdo->prepare("
             INSERT INTO ac_banking_stmts
@@ -140,7 +141,7 @@ try {
     // UUID already generated above (inside isPhysical block)
     // Non-physical হলে এখানে generate করি
     if (!$isPhysical) {
-        $feUUIDs = generateIDs('financial_entries');
+        $feUUIDs = generateV3IDs($pdo, 'financial_entries');
     }
     $feMeta  = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
     $pdo->prepare("

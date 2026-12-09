@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') sendError('Method not allowed', 405);
 $stmt = $pdo->prepare("
     SELECT
         DATE_FORMAT(date, '%Y-%m')           AS period_key,
-        DATE_FORMAT(date, '%M %Y')           AS period_label,
+        MIN(DATE_FORMAT(date, '%M %Y'))      AS period_label,
         SUM(CASE WHEN type='profit' THEN amount ELSE -amount END) AS net_profit,
         SUM(CASE WHEN type='profit' THEN amount ELSE 0 END)       AS total_profit,
         SUM(CASE WHEN type='loss'   THEN amount ELSE 0 END)       AS total_loss

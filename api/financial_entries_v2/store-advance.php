@@ -26,6 +26,7 @@ require_once '../../server/permissions.php';
 requireFullAccountingAccess($pdo, true);
 require '../../server/uuid_with_system_id_generator.php';
 require_once '../../server/sys_id_generator_v2.php';
+require_once '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require_once '../../server/finance_helpers.php'; // isInstrumentMethod(), postBankLegV2()
 
@@ -94,7 +95,7 @@ try {
 
     function _insertFinancialEntry(PDO $pdo, array $f): string
     {
-        $ids  = generateV2IDs($pdo, 'financial_entries');
+        $ids  = generateV3IDs($pdo, 'financial_entries');
         $meta = buildMetaData(null, $f['user_name_actor']);
         $pdo->prepare("
             INSERT INTO financial_entries (
@@ -123,7 +124,7 @@ try {
         return $ids['sys_id'];
     }
 
-    $groupId = generateV2SysId($pdo, 'financial_entries');
+    $groupId = generateV3SysId($pdo, 'financial_entries');
     $baseRow = [
         'date' => $date, 'purpose' => $finalPurpose, 'ref' => null,
         'task_sys_id' => $taskId, 'work_sys_id' => $workId,
@@ -133,13 +134,13 @@ try {
     $advanceEntrySysId = _insertFinancialEntry($pdo, array_merge($baseRow, [
         'user_sys_id' => $clientId, 'user_name' => $clientName, 'user_type' => 'client',
         'account_head' => 'advance_received', 'vendor_type' => null,
-        'type' => 'credit', 'related_type' => 0, 'amount' => $amount,
+        'type' => 'credit', 'related_type' => 6, 'amount' => $amount,
     ]));
 
     $bankEntrySysId = _insertFinancialEntry($pdo, array_merge($baseRow, [
         'user_sys_id' => $accountId, 'user_name' => $accountName, 'user_type' => 'account',
         'account_head' => 'bank_account', 'vendor_type' => 1,
-        'type' => 'debit', 'related_type' => 1, 'amount' => $amount,
+        'type' => 'debit', 'related_type' => 6, 'amount' => $amount,
     ]));
 
     postBankLegV2($pdo, $accountId, $accountName, $oldBalance, $amount, 'in', $date,

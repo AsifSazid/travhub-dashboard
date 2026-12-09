@@ -1,7 +1,13 @@
 <?php
 // server/finance_helpers.php
 // Common finance functions — receive/payment/invoice তিন জায়গাতেই use হবে
-// Requires: db_connection.php, uuid_with_system_id_generator.php, generate_meta_data.php already loaded
+// Requires: db_connection.php, generate_meta_data.php already loaded.
+// Every financial_entries insert in this file uses sys_id_generator_v3.php
+// (generateV3IDs) per the user's 2026-12-07 instruction: anything
+// accounting-relevant must be on v3 — no exceptions. Loaded defensively
+// here too (require_once) so this file works even if a future caller
+// forgets to require it directly.
+require_once __DIR__ . '/sys_id_generator_v3.php';
 
 /**
  * FIFO তে sale entries clear করে + sale-wise আলাদা receive entries insert করে
@@ -58,7 +64,7 @@ function applyPaymentToSales($pdo, $saleIds, $paidAmount, $clientId, $clientName
         $fullCover = ($payThis >= $saleRemaining - 0.009);
 
         // Sale-wise receive entry insert (rt=3)
-        $ids  = generateIDs('financial_entries');
+        $ids  = generateV3IDs($pdo, 'financial_entries');
         $meta = buildMetaData(null, $userName);
         $pdo->prepare("
             INSERT INTO financial_entries
@@ -147,7 +153,7 @@ function applyPaymentToPurchases($pdo, $purchaseIds, $paidAmount, $vendorId, $ve
         $fullCover = ($payThis >= $purchRemaining - 0.009);
 
         // Purchase-wise payment entry insert (rt=4)
-        $ids  = generateIDs('financial_entries');
+        $ids  = generateV3IDs($pdo, 'financial_entries');
         $meta = buildMetaData(null, $userName);
         $pdo->prepare("
             INSERT INTO financial_entries
@@ -350,7 +356,7 @@ function appendRefToEntry($pdo, $entrySysId, $newRefId, $currentRef = null) {
 function handleOverpayment($pdo, $action, $overpayAmount, $userType, $userSysId, $userName2, $date, $refId, $sessionUser = 'system') {
     if ($overpayAmount <= 0.009) return null;
 
-    $ids  = generateIDs('financial_entries');
+    $ids  = generateV3IDs($pdo, 'financial_entries');
     $meta = buildMetaData(null, $sessionUser);
 
     if ($action === 'baksheesh') {
@@ -392,7 +398,7 @@ function handleOverpayment($pdo, $action, $overpayAmount, $userType, $userSysId,
 function insertDiscountEntry($pdo, $discountAmount, $userType, $userSysId, $userName2, $date, $particular, $refIds, $sessionUser = 'system') {
     if ($discountAmount <= 0.009) return null;
 
-    $ids  = generateIDs('financial_entries');
+    $ids  = generateV3IDs($pdo, 'financial_entries');
     $meta = buildMetaData(null, $sessionUser);
     $type = $userType === 'client' ? 'credit' : 'debit';
     $ref  = is_array($refIds) ? json_encode($refIds) : $refIds;
@@ -487,7 +493,7 @@ function postBankLegV2(PDO $pdo, string $accountId, string $accountName, float $
         return; // balance/stmts deferred to process-cleared.php
     }
 
-    $stmtIds  = generateV2IDs($pdo, 'ac_banking_stmts');
+    $stmtIds  = generateV3IDs($pdo, 'ac_banking_stmts');
     $stmtMeta = buildMetaData(null, $userName);
 
     if ($direction === 'out') {
@@ -536,7 +542,7 @@ function postBankLegV2(PDO $pdo, string $accountId, string $accountName, float $
  */
 function createPendingInstrumentV2(PDO $pdo, array $p): string
 {
-    $ids  = generateV2IDs($pdo, 'ac_instrument_tracking');
+    $ids  = generateV3IDs($pdo, 'ac_instrument_tracking');
     $meta = buildMetaData(null, $p['user_name']);
 
     $isOut = $p['direction'] === 'out';

@@ -100,3 +100,125 @@ function jsonHeaders(): void {
         exit;
     }
 }
+
+
+// ================================================================
+// Director Transfer Method + Bank Charge helpers
+// (used by invest.php / withdraw.php / collective-reinvest.php)
+// ================================================================
+
+// ----------------------------------------------------------------
+// dirIsInstantMethod — settles immediately against the bank balance
+// Cash: no charge. NPSB/BFTN: instant but a bank charge applies.
+// ----------------------------------------------------------------
+function dirIsInstantMethod(string $method): bool {
+    return in_array(strtolower($method), ['cash', 'npsb', 'bftn'], true);
+}
+
+// ----------------------------------------------------------------
+// dirIsInstrumentMethod — goes to ac_instrument_tracking as pending;
+// balance only moves once/if it is cleared (no clearing endpoint
+// exists yet anywhere in this system — vendor/client instruments
+// have the same gap, so director instruments are left pending the
+// same way, consistent with the rest of the app).
+// ----------------------------------------------------------------
+function dirIsInstrumentMethod(string $method): bool {
+    return in_array(strtolower($method), ['rtgs', 'eft', 'cheque', 'gateway'], true);
+}
+
+// ----------------------------------------------------------------
+// dirMethodHasCharge — NPSB/BFTN/RTGS/EFT/Gateway incur a bank charge.
+// Cash and Cheque do not.
+// ----------------------------------------------------------------
+function dirMethodHasCharge(string $method): bool {
+    return in_array(strtolower($method), ['npsb', 'bftn', 'rtgs', 'eft', 'gateway'], true);
+}
+
+// ----------------------------------------------------------------
+// dirValidateTransferMethod — throws via sendError() if invalid
+// ----------------------------------------------------------------
+function dirValidateTransferMethod(string $method): void {
+    $valid = ['cash', 'npsb', 'bftn', 'rtgs', 'eft', 'cheque', 'gateway'];
+    if (!in_array(strtolower($method), $valid, true)) {
+        sendError('Invalid transfer method. Allowed: ' . implode(', ', $valid));
+    }
+}
+
+// ----------------------------------------------------------------
+// recordBankCharge — logs a bank charge row for reporting.
+// Does NOT move any money itself — callers are responsible for
+// adjusting the director's net payout or the company bank balance
+// depending on $borneBy; this only creates the audit/report record.
+// ----------------------------------------------------------------
+function recordBankCharge(
+    PDO $db,
+    string $sourceModule,
+    ?string $sourceRef,
+    string $transferMethod,
+    float $chargeAmount,
+    ?string $borneBy,       // 'director' | 'company' | null
+    ?string $borneByRef,    // director_sys_id when borne_by = director
+    ?string $bankAccountId, // ac_banking.sys_id when borne_by = company
+    string $date,
+    string $remarks,
+    array $meta
+): ?string {
+    if ($chargeAmount <= 0.009) return null;
+
+    $ids = generateV3IDs($db, 'bank_charges');
+    $db->prepare("
+        INSERT INTO bank_charges
+            (uuid, sys_id, source_module, source_ref, transfer_method,
+             charge_amount, borne_by, borne_by_ref, bank_account_id,
+             date, remarks, meta_data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        $ids['uuid'], $ids['sys_id'], $sourceModule, $sourceRef, strtolower($transferMethod),
+        $chargeAmount, $borneBy, $borneByRef, $bankAccountId,
+        $date, $remarks, json_encode($meta)
+    ]);
+
+    return $ids['sys_id'];
+}
+
+// ----------------------------------------------------------------
+// recordDirectorInstrument — writes a pending row into
+// ac_instrument_tracking for RTGS/EFT/Cheque/Gateway director
+// transactions, consistent with the vendor/client payment flow.
+// $direction: 'debit' (money leaving company, e.g. withdraw) or
+//             'credit' (money coming in, e.g. invest)
+// ----------------------------------------------------------------
+function recordDirectorInstrument(
+    PDO $db,
+    string $direction,
+    string $transferMethod,
+    string $directorSysId,
+    string $directorName,
+    string $bankAccountId,
+    string $bankAccountName,
+    float $amount,
+    string $date,
+    string $remarks,
+    array $meta,
+    string $instrumentNo = '',
+    ?string $instrumentDate = null
+): string {
+    $ids = generateV3IDs($db, 'ac_instrument_tracking');
+    $db->prepare("
+        INSERT INTO ac_instrument_tracking
+            (uuid, sys_id, instrument_type, trnx_type, instrument_no,
+             account_name, bank_name, instrument_date, payment_to,
+             amount, related_type, related_from, related_to,
+             status, date, remarks, meta_data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'director', ?, 'a2p', ?, ?, 'pending', ?, ?, ?)
+    ")->execute([
+        $ids['uuid'], $ids['sys_id'],
+        strtoupper($transferMethod), $direction, $instrumentNo,
+        $directorName, $bankAccountName, $instrumentDate ?: $date,
+        $amount,
+        $bankAccountId . ' || ' . $bankAccountName,
+        $directorSysId . ' || ' . $directorName,
+        $date, $remarks, json_encode($meta)
+    ]);
+    return $ids['sys_id'];
+}

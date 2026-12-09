@@ -3,6 +3,7 @@ session_start();
 
 require '../../server/db_connection.php'; // $pdo
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 
 header('Content-Type: application/json');
@@ -196,7 +197,7 @@ try {
     ]);
 
     /* -------- FROM ACCOUNT STATEMENT -------- */
-    $fromUUIDs = generateIDs('ac_banking_stmts');
+    $fromUUIDs = generateV3IDs($pdo, 'ac_banking_stmts');
     $fromMeta  = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
     $ref = $toAccountId ?? $employeeId;
 
@@ -254,7 +255,7 @@ try {
         ]);
     
         /* -------- TO ACCOUNT STATEMENT -------- */
-        $toUUIDs = generateIDs('ac_banking_stmts');
+        $toUUIDs = generateV3IDs($pdo, 'ac_banking_stmts');
         $toMeta  = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
     
         $stmtInsert->execute([
@@ -288,7 +289,7 @@ try {
         }
     
         /* -------- TO EMPLOYEE STATEMENT -------- */
-        $empSysIds = generateIDs('financial_entries');
+        $empSysIds = generateV3IDs($pdo, 'financial_entries');
         $employeeMetaDataJson = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
     
         $stmt = $pdo->prepare("

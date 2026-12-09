@@ -4,6 +4,7 @@ session_start();
 
 require_once '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
+require '../../server/sys_id_generator_v3.php';
 require '../../server/generate_meta_data.php';
 require_once '../../server/director-calculation.php';
 
@@ -24,10 +25,24 @@ $director_sys_id = trim($input['director_id'] ?? '');
 $amount          = (float)($input['amount'] ?? 0);
 $note            = trim($input['note'] ?? 'Investment');
 $bank_account_id = trim($input['bank_account_id'] ?? '');
+$transfer_method = strtolower(trim($input['transfer_method'] ?? 'cash'));
+$charge_amount   = (float)($input['charge_amount'] ?? 0);
+$charge_borne_by = trim($input['charge_borne_by'] ?? ''); // 'director' | 'company'
+$instrument_no   = trim($input['instrument_no'] ?? '');
+$instrument_date = trim($input['instrument_date'] ?? '');
 
 if (empty($director_sys_id)) sendError('director_sys_id is required');
 if ($amount <= 0)             sendError('Amount must be greater than 0');
 if (empty($bank_account_id)) sendError('bank_account_id is required');
+
+dirValidateTransferMethod($transfer_method);
+
+if ($charge_amount > 0 && !dirMethodHasCharge($transfer_method)) {
+    sendError('This transfer method does not support a bank charge');
+}
+if ($charge_amount > 0 && !in_array($charge_borne_by, ['director', 'company'], true)) {
+    sendError('charge_borne_by must be "director" or "company" when a charge amount is given');
+}
 
 $db = $pdo;
 
@@ -45,10 +60,60 @@ try {
     $today        = date('Y-m-d');
     $actor        = $_SESSION['user_name'] ?? 'system';
 
+    $bankStmt = $db->prepare("SELECT acc_name FROM ac_banking WHERE sys_id = ? LIMIT 1");
+    $bankStmt->execute([$bank_account_id]);
+    $bankName = $bankStmt->fetchColumn() ?: 'Bank Account';
+
     $db->beginTransaction();
+    $meta = buildMetaData(null, $actor);
+
+    // ================================================================
+    // INSTRUMENT METHOD (RTGS / EFT / Cheque / Gateway)
+    // Nothing settles now — only a pending instrument row is created.
+    // director_transactions / financial_entries / equity ledger /
+    // ownership % all wait until this instrument is cleared via the
+    // Director Instrument Clearing screen.
+    // ================================================================
+    if (dirIsInstrumentMethod($transfer_method)) {
+        $instrumentSysId = recordDirectorInstrument(
+            $db, 'credit', $transfer_method,
+            $director_sys_id, $directorName,
+            $bank_account_id, $bankName,
+            $amount, $today,
+            "Director Investment (pending {$transfer_method}): {$directorName} — {$note}",
+            $meta, $instrument_no, $instrument_date ?: null
+        );
+
+        $chargeSysId = null;
+        if ($charge_amount > 0) {
+            $chargeSysId = recordBankCharge(
+                $db, 'director_transactions', $instrumentSysId,
+                $transfer_method, $charge_amount,
+                $charge_borne_by,
+                $charge_borne_by === 'director' ? $director_sys_id : null,
+                $charge_borne_by === 'company'  ? $bank_account_id  : null,
+                $today,
+                "Investment charge — {$directorName} ({$note})",
+                $meta
+            );
+        }
+
+        $db->commit();
+
+        sendSuccess([
+            'instrument_sys_id' => $instrumentSysId,
+            'charge_sys_id'     => $chargeSysId,
+            'status'            => 'pending',
+            'message'           => "Investment recorded as a pending {$transfer_method} instrument. Clear it from Director Instrument Clearing to finalize."
+        ], 201);
+        exit;
+    }
+
+    // ================================================================
+    // INSTANT METHOD (Cash / NPSB / BFTN) — settles immediately
+    // ================================================================
 
     // 2. Generate Metadata and IDs
-    $meta        = buildMetaData(null, $actor);
     $tranxIdData = generateIDs('director_transactions');
 
     // 3. Insert into director_transactions
@@ -67,7 +132,7 @@ try {
 
     // 4. Double-entry in financial_entries
     // Credit: equity_capital (owner brings money IN → equity increases)
-    $feEquityIds = generateIDs('financial_entries');
+    $feEquityIds = generateV3IDs($db, 'financial_entries');
     $db->prepare("
         INSERT INTO financial_entries
             (uuid, sys_id, user_sys_id, user_name, user_type,
@@ -86,7 +151,10 @@ try {
     ]);
 
     // Debit: bank (asset increases)
-    $feBankIds = generateIDs('financial_entries');
+    // Company-borne charge means the bank only nets (amount - charge).
+    $bankCredit = $amount - (($charge_amount > 0 && $charge_borne_by === 'company') ? $charge_amount : 0);
+
+    $feBankIds = generateV3IDs($db, 'financial_entries');
     $db->prepare("
         INSERT INTO financial_entries
             (uuid, sys_id, user_sys_id, user_name, user_type,
@@ -105,12 +173,6 @@ try {
     ]);
 
     // 5. ac_banking_stmts deposit — bank account
-    // Get bank account name
-    $bankStmt = $db->prepare("SELECT acc_name FROM ac_banking WHERE sys_id = ? LIMIT 1");
-    $bankStmt->execute([$bank_account_id]);
-    $bankName = $bankStmt->fetchColumn() ?: 'Bank Account';
-
-    // Get latest balance for this account
     $balStmt = $db->prepare("
         SELECT balance FROM ac_banking_stmts
         WHERE ledger_db_id = ? AND is_historical = 0
@@ -123,26 +185,33 @@ try {
         $obStmt->execute([$bank_account_id]);
         $prevBalance = (float)$obStmt->fetchColumn();
     }
-    $newBalance = $prevBalance + $amount;
+    $newBalance = $prevBalance + $bankCredit;
 
-    $stmtIds = generateIDs('ac_banking_stmts');
+    $stmtIds = generateV3IDs($db, 'ac_banking_stmts');
     $db->prepare("
         INSERT INTO ac_banking_stmts
             (uuid, sys_id, ledger_db_id, name, date, particular,
              withdraw, deposit, balance, transfer_method, related_type, meta_data, is_historical)
-        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'cash', 7, ?, 0)
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 7, ?, 0)
     ")->execute([
         $stmtIds['uuid'], $stmtIds['sys_id'],
         $bank_account_id, $bankName,
         $today,
         "Director Investment: {$directorName}",
-        $amount,
+        $bankCredit,
         $newBalance,
+        $transfer_method,
         json_encode($meta)
     ]);
 
+    // 5a. Sync ac_banking.balance for the main bank account
+    $db->prepare("UPDATE ac_banking SET balance = ? WHERE sys_id = ?")
+       ->execute([$newBalance, $bank_account_id]);
+
     // 5b. ac_banking_stmts — Equity "Contribution by Owner" account deposit
-    // Director invest → owner equity increases (deposit/credit side)
+    // Director invest → owner equity increases by the full gross amount
+    // (ownership is earned on the gross contribution regardless of who
+    // bore the transfer charge).
     $eqRow = $db->prepare("SELECT sys_id, acc_name FROM ac_banking WHERE category = 'Equity' LIMIT 1");
     $eqRow->execute();
     $equityAccount = $eqRow->fetch();
@@ -165,7 +234,7 @@ try {
         }
         $eqNewBal = $eqPrevBal + $amount;
 
-        $eqStmtIds = generateIDs('ac_banking_stmts');
+        $eqStmtIds = generateV3IDs($db, 'ac_banking_stmts');
         $db->prepare("
             INSERT INTO ac_banking_stmts
                 (uuid, sys_id, ledger_db_id, name, date, particular,
@@ -180,6 +249,25 @@ try {
             $eqNewBal,
             json_encode($meta)
         ]);
+
+        // Sync ac_banking.balance for the equity account
+        $db->prepare("UPDATE ac_banking SET balance = ? WHERE sys_id = ?")
+           ->execute([$eqNewBal, $eqSysId]);
+    }
+
+    // 5c. Bank charge logging (if any)
+    $chargeSysId = null;
+    if ($charge_amount > 0) {
+        $chargeSysId = recordBankCharge(
+            $db, 'director_transactions', $tranxIdData['sys_id'],
+            $transfer_method, $charge_amount,
+            $charge_borne_by,
+            $charge_borne_by === 'director' ? $director_sys_id : null,
+            $charge_borne_by === 'company'  ? $bank_account_id  : null,
+            $today,
+            "Investment charge — {$directorName} ({$note})",
+            $meta
+        );
     }
 
     // 6. Calculate new total investment for this director
@@ -219,6 +307,9 @@ try {
         'transaction_sys_id' => $tranxIdData['sys_id'],
         'director_sys_id'    => $director_sys_id,
         'amount'             => $amount,
+        'charge_amount'      => $charge_amount,
+        'charge_borne_by'    => $charge_borne_by ?: null,
+        'charge_sys_id'      => $chargeSysId,
         'total_investment'   => $newTotalInvestment,
         'ownership_percent'  => $newPercentage,
         'over_quota_amount'  => $overQuota,

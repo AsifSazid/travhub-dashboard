@@ -1621,15 +1621,42 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
         }
 
         // Payment method toggle
+        // NOTE (2026-12-08): unified with the Director module's classification —
+        // rtgs/eft/cheque/gateway = instrument (go through ac_instrument_tracking,
+        // pending clearance); cash/npsb/bftn = instant (post immediately).
+        // 'mfs' predates this unification and isn't part of the gen* classification
+        // used elsewhere (Director/Client/Vendor modules) — left as instant/no-charge
+        // exactly as it worked before, so the existing MFS button keeps working.
+        const MAP_INSTRUMENT_METHODS = ['rtgs', 'eft', 'cheque', 'gateway']; // eft = bftn-eft here
+        const MAP_CHARGE_METHODS     = ['npsb', 'bftn', 'rtgs', 'eft', 'gateway']; // bftn-eft maps to 'bftn'
+
+        let mapChargeRatesCache = null;
+        async function loadMapChargeRates() {
+            try {
+                const r = await fetch(`${IP_PATH}/api/directors/charge-rates.php`);
+                const data = await r.json();
+                mapChargeRatesCache = data.rates || {};
+            } catch (e) {
+                mapChargeRatesCache = {};
+            }
+        }
+
+        function mapMethodKey(method) {
+            // Normalizes this modal's 'bftn-eft' value to the gen* classification's 'bftn'
+            return method === 'bftn-eft' ? 'bftn' : method;
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
+            loadMapChargeRates();
             document.querySelectorAll('.map-method-label').forEach(label => {
                 label.addEventListener('click', () => {
                     document.querySelectorAll('.map-method-label').forEach(l => {
                         l.className = l.className.replace('border-green-500 bg-green-50 text-green-700','border-gray-200 text-gray-500');
                     });
                     label.className = label.className.replace('border-gray-200 text-gray-500','border-green-500 bg-green-50 text-green-700');
-                    const method = label.dataset.val;
-                    const isInstr = ['cheque','bftn-eft'].includes(method);
+                    const method  = label.dataset.val;
+                    const key     = mapMethodKey(method);
+                    const isInstr = MAP_INSTRUMENT_METHODS.includes(method);
                     document.getElementById('mapAccountSection')?.classList.remove('hidden');
                     const accLabel = document.querySelector('#mapAccountSection label');
                     if (accLabel) {
@@ -1637,6 +1664,19 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                     }
                     document.getElementById('mapChequeFields')?.classList.toggle('hidden', method !== 'cheque');
                     document.getElementById('mapBftnFields')?.classList.toggle('hidden', method !== 'bftn-eft');
+                    document.getElementById('mapRtgsFields')?.classList.toggle('hidden', method !== 'rtgs');
+                    document.getElementById('mapGatewayFields')?.classList.toggle('hidden', method !== 'gateway');
+
+                    const hasCharge = MAP_CHARGE_METHODS.includes(key);
+                    document.getElementById('mapChargeFields')?.classList.toggle('hidden', !hasCharge);
+                    const chargeInput = document.getElementById('mapChargeAmt');
+                    if (!hasCharge) {
+                        if (chargeInput) chargeInput.value = '';
+                    } else if (chargeInput) {
+                        const rate = mapChargeRatesCache && mapChargeRatesCache[key];
+                        chargeInput.value = (rate && !rate.is_variable && rate.charge_amount > 0) ? rate.charge_amount : '';
+                    }
+                    updateMapSummary();
                 });
             });
         });
@@ -1683,10 +1723,15 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
             const date        = document.getElementById('mapDate').value;
             const particular  = document.getElementById('mapParticular').value || ('Invoice Payment: ' + mapCurrentInvoiceId);
             const method      = getMapMethod();
-            const isInstrument= ['cheque','bftn-eft'].includes(method);
+            const methodKey   = mapMethodKey(method);
+            const isInstrument= MAP_INSTRUMENT_METHODS.includes(method);
             const withDiscount= document.getElementById('mapWithDiscount')?.checked || false;
             const discAmount  = parseFloat(document.getElementById('mapDiscountAmount')?.value) || 0;
             const discPart    = document.getElementById('mapDiscountParticular')?.value || '';
+            const discReferredBy = document.getElementById('mapDiscountReferredBy')?.value || '';
+            const hasCharge   = MAP_CHARGE_METHODS.includes(methodKey);
+            const chargeAmt   = hasCharge ? (parseFloat(document.getElementById('mapChargeAmt')?.value) || 0) : 0;
+            const chargeBy    = document.getElementById('mapChargeBy')?.value || 'client';
 
             const maxAdvUse = Math.min(mapAdvanceBalance, mapDueAmount);
             const advUsed   = useAdv ? Math.min(advInput || maxAdvUse, mapAdvanceBalance) : 0;
@@ -1724,7 +1769,13 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                     with_discount     : withDiscount,
                     discount_amount   : withDiscount ? discAmount : 0,
                     discount_particular: withDiscount ? discPart : '',
+                    discount_referred_by: withDiscount ? discReferredBy : '',
                 };
+
+                if (hasCharge && chargeAmt > 0) {
+                    payload.charge_amount   = chargeAmt;
+                    payload.charge_borne_by = chargeBy;
+                }
 
                 if (method === 'cheque') {
                     payload.chequeNo          = document.getElementById('mapChequeNo')?.value;
@@ -1737,6 +1788,18 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                     payload.bftnDate        = document.getElementById('mapBftnDate')?.value;
                     payload.bftnAccountName = document.getElementById('mapBftnAccName')?.value;
                     payload.eftBankName     = document.getElementById('mapBftnBankName')?.value;
+                }
+                if (method === 'rtgs') {
+                    payload.rtgsNo          = document.getElementById('mapRtgsNo')?.value;
+                    payload.rtgsDate        = document.getElementById('mapRtgsDate')?.value;
+                    payload.rtgsAccountName = document.getElementById('mapRtgsAccName')?.value;
+                    payload.rtgsBankName    = document.getElementById('mapRtgsBankName')?.value;
+                }
+                if (method === 'gateway') {
+                    payload.gatewayRef         = document.getElementById('mapGatewayRef')?.value;
+                    payload.gatewayProvider    = document.getElementById('mapGatewayProvider')?.value;
+                    payload.gatewayDate        = document.getElementById('mapGatewayDate')?.value;
+                    payload.gatewayAccountName = accountName;
                 }
 
                 const res  = await fetch(UPDATE_STATUS_API, {
@@ -1946,6 +2009,16 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                         <i class="fas fa-university text-sm md:text-base"></i>
                         <span class="block text-[10px] md:text-xs">BFTN</span>
                     </label>
+                    <label class="map-method-label" data-val="rtgs">
+                        <input type="radio" name="mapPayMethod" value="rtgs" class="hidden">
+                        <i class="fas fa-random text-sm md:text-base"></i>
+                        <span class="block text-[10px] md:text-xs">RTGS</span>
+                    </label>
+                    <label class="map-method-label" data-val="gateway">
+                        <input type="radio" name="mapPayMethod" value="gateway" class="hidden">
+                        <i class="fas fa-globe text-sm md:text-base"></i>
+                        <span class="block text-[10px] md:text-xs">Gateway</span>
+                    </label>
                 </div>
             </div>
 
@@ -1963,6 +2036,33 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                 <div><label class="text-gray-600">Date</label><input type="date" id="mapBftnDate" class="w-full px-2 py-1.5 border rounded mt-1"></div>
                 <div class="col-span-2"><label class="text-gray-600">Account Name</label><input type="text" id="mapBftnAccName" class="w-full px-2 py-1.5 border rounded mt-1"></div>
                 <div class="col-span-2"><label class="text-gray-600">Bank</label><input type="text" id="mapBftnBankName" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+            </div>
+
+            <!-- RTGS fields -->
+            <div id="mapRtgsFields" class="hidden bg-purple-50 border border-purple-200 rounded-lg p-3 grid grid-cols-2 gap-2 text-xs">
+                <div class="col-span-2"><label class="text-gray-600">Ref No</label><input type="text" id="mapRtgsNo" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div><label class="text-gray-600">Date</label><input type="date" id="mapRtgsDate" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div class="col-span-2"><label class="text-gray-600">Account Name</label><input type="text" id="mapRtgsAccName" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div class="col-span-2"><label class="text-gray-600">Bank</label><input type="text" id="mapRtgsBankName" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+            </div>
+
+            <!-- Gateway fields -->
+            <div id="mapGatewayFields" class="hidden bg-teal-50 border border-teal-200 rounded-lg p-3 grid grid-cols-2 gap-2 text-xs">
+                <div class="col-span-2"><label class="text-gray-600">Transaction Ref</label><input type="text" id="mapGatewayRef" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div><label class="text-gray-600">Provider</label><input type="text" id="mapGatewayProvider" placeholder="bKash/Nagad/Card..." class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div><label class="text-gray-600">Date</label><input type="date" id="mapGatewayDate" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+            </div>
+
+            <!-- Bank Charge -->
+            <div id="mapChargeFields" class="hidden bg-rose-50 border border-rose-200 rounded-lg p-3 grid grid-cols-2 gap-2 text-xs">
+                <div><label class="text-gray-600">Bank Charge (BDT)</label><input type="number" id="mapChargeAmt" step="0.01" min="0" placeholder="0.00" oninput="updateMapSummary()" class="w-full px-2 py-1.5 border rounded mt-1"></div>
+                <div>
+                    <label class="text-gray-600">Charge Borne By</label>
+                    <select id="mapChargeBy" class="w-full px-2 py-1.5 border rounded mt-1">
+                        <option value="client">Client (deducted from amount)</option>
+                        <option value="company">Company (deducted from bank)</option>
+                    </select>
+                </div>
             </div>
 
             <!-- Amount / Date / Account -->
@@ -1998,6 +2098,8 @@ $allInvoice = $ip_port . "api/invoices/all-invoices.php";
                             <input type="number" id="mapDiscountAmount" step="0.01" placeholder="0.00" oninput="updateMapSummary()" class="w-full px-2 py-1.5 border border-orange-300 rounded text-sm mt-1"></div>
                         <div><label class="text-xs text-gray-600">Reason</label>
                             <input type="text" id="mapDiscountParticular" placeholder="Reason" class="w-full px-2 py-1.5 border border-orange-300 rounded text-sm mt-1"></div>
+                        <div class="col-span-2"><label class="text-xs text-gray-600">Referred By (কে অনুমোদন দিলো)</label>
+                            <input type="text" id="mapDiscountReferredBy" placeholder="Employee/Manager name" class="w-full px-2 py-1.5 border border-orange-300 rounded text-sm mt-1"></div>
                     </div>
                 </div>
 

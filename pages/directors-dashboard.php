@@ -1,12 +1,22 @@
 <?php
 include_once('./authenticate.php');
+require_once('../server/db_connection.php');
+require_once('../server/director-calculation.php');
 $ip_port = @file_get_contents('../ippath.txt');
-$basePrice = @file_get_contents('../base-price.txt');
-$cleanBasePrice = str_replace(',', '', $basePrice);
 if (empty($ip_port)) {
     $ip_port = "http://103.104.219.3:898";
 }
 $base_ip_path = trim($ip_port, "/");
+
+// Director Fixed Quota — single source of truth is app_config
+// (director_fixed_quota), read the same way quota-config.php and
+// director-calculation.php's getDirectorQuota() read it. The old
+// base-price.txt file is no longer used — ownership is headcount-based
+// now (100 / active directors), not amount-based, so there is no "base
+// unit = 12.5%" relationship anymore. This value is shown only as the
+// current fixed contribution amount.
+$cleanBasePrice = getDirectorQuota();
+$basePrice = number_format($cleanBasePrice, 2);
 ?>
 
 <!DOCTYPE html>
@@ -130,6 +140,15 @@ $base_ip_path = trim($ip_port, "/");
       </svg>
       Reinvestment
     </div>
+
+    <div class="nav-link flex items-center gap-3 px-4 py-[11px] rounded-[10px] text-[13.5px] font-medium text-white/55 cursor-pointer transition-all hover:text-white hover:bg-white/[0.07] my-0.5"
+         onclick="nav('clearing')" data-page="clearing">
+      <svg class="w-[17px] h-[17px] flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+      </svg>
+      Instrument Clearing
+      <span id="clearing-badge" class="ml-auto bg-amber-400 text-navy text-[10px] font-bold px-1.5 py-0.5 rounded-full" style="display:none">0</span>
+    </div>
   </nav>
 
   <!-- Bottom user strip -->
@@ -191,14 +210,14 @@ $base_ip_path = trim($ip_port, "/");
             <div class="w-[20px] h-[20px] rounded-md bg-brand/20 flex items-center justify-center">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#50BC81" stroke-width="2.5" stroke-linecap="round"><polyline points="18 15 12 9 6 15"/></svg>
             </div>
-            <span class="text-[11px] text-white/50 font-medium">Base unit: <?php echo $basePrice; ?> = 12.5%</span>
+            <span class="text-[11px] text-white/50 font-medium">Fixed quota: BDT <?php echo $basePrice; ?> per director</span>
           </div>
         </div>
 
         <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
           <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Total Ownership</div>
           <div id="d-tot-own" class="text-[22px] font-bold text-navy mb-0.5">—</div>
-          <div class="text-navy/40 text-xs mb-3">Unit-based calculation</div>
+          <div class="text-navy/40 text-xs mb-3">Equal share per active director</div>
           <div class="prog-track"><div class="prog-fill" id="d-own-bar" style="width:0%"></div></div>
         </div>
 
@@ -209,9 +228,9 @@ $base_ip_path = trim($ip_port, "/");
         </div>
 
         <div class="bg-white rounded-2xl border border-[#e8eaf0] p-5 shadow-sm">
-          <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Base Unit</div>
-          <div class="text-[22px] font-bold text-navy mb-0.5"><?php echo $basePrice; ?></div>
-          <div class="text-navy/40 text-xs">= 12.5% ownership</div>
+          <div class="text-navy/45 text-[11px] font-semibold mb-1 uppercase tracking-wide">Fixed Quota</div>
+          <div class="text-[22px] font-bold text-navy mb-0.5">BDT <?php echo $basePrice; ?></div>
+          <div class="text-navy/40 text-xs">per director</div>
         </div>
       </div>
 
@@ -241,9 +260,37 @@ $base_ip_path = trim($ip_port, "/");
       <div class="flex items-start gap-3 bg-brand/10 border border-brand/25 rounded-xl px-4 py-3 mb-5">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3da066" stroke-width="2" stroke-linecap="round" class="mt-0.5 flex-shrink-0"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         <div class="text-[12.5px] text-navy/70">
-          <strong class="text-navy">Unit-Based Ownership:</strong> Base Unit = <?php echo $basePrice; ?> → 12.5% &nbsp;|&nbsp; Formula: (Investment ÷ <?php echo $basePrice; ?>) × 12.5%
+          <strong class="text-navy">Equal Ownership:</strong> Every active director holds an equal share — Ownership % = 100 ÷ (number of active directors). The amount a director invests does not change their %.
         </div>
       </div>
+
+      <?php if ((string)($_SESSION['role'] ?? '') === '0'): ?>
+      <!-- Director Fixed Quota (base contribution amount) — super-admin only -->
+      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5 mb-5">
+        <div class="flex items-center justify-between mb-1">
+          <div class="text-[14.5px] font-bold text-navy">Director Fixed Quota</div>
+          <span id="quota-fulfilled-badge" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-brand/10 text-brand" style="display:none"></span>
+        </div>
+        <div class="text-[12px] text-navy/50 mb-3">The base contribution amount every director is expected to put in. Changing this here raises it immediately for everyone — use the quota-raise request flow instead if you want directors to catch up gradually.</div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="relative">
+            <span class="absolute left-3 top-1/2 -translate-y-1/2 text-[12px] text-navy/40 font-semibold">BDT</span>
+            <input type="number" id="quota-input" min="1" step="0.01"
+                   class="pl-11 pr-3 py-2 rounded-lg border border-[#e8eaf0] text-[13px] font-semibold text-navy w-[200px] focus:outline-none focus:border-brand"
+                   placeholder="e.g. 12500">
+          </div>
+          <button onclick="saveDirectorQuota()" class="bg-brand text-white rounded-[10px] font-semibold text-[13px] px-5 py-2 border-none cursor-pointer hover:bg-brand-dark transition-colors">Save</button>
+          <span id="quota-current-label" class="text-[12px] text-navy/45"></span>
+        </div>
+      </div>
+
+      <!-- Bank Charge Rates (auto-suggest config) — super-admin only -->
+      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-5 mb-5">
+        <div class="text-[14.5px] font-bold text-navy mb-1">Bank Charge Rates</div>
+        <div class="text-[12px] text-navy/50 mb-3">Auto-suggested charge amount per transfer method on the Invest/Withdraw forms. Users can still override it manually when recording a transaction.</div>
+        <div id="charge-rates-rows" class="flex flex-col gap-2"></div>
+      </div>
+      <?php endif; ?>
 
       <div class="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5">
 
@@ -685,6 +732,55 @@ $base_ip_path = trim($ip_port, "/");
       </div>
     </div>
 
+    <!-- ══ INSTRUMENT CLEARING ══ -->
+    <div id="page-clearing" class="page">
+      <div class="bg-white rounded-2xl border border-[#e8eaf0] shadow-sm p-6">
+        <div class="flex items-center justify-between mb-5">
+          <div>
+            <div class="text-[16px] font-bold text-navy">Director Instrument Clearing</div>
+            <div class="text-[12px] text-navy/45 mt-0.5">RTGS / EFT / Cheque / Gateway investments &amp; withdrawals pending clearance</div>
+          </div>
+          <button onclick="loadPendingInstruments()" class="bg-[#F4F4F4] text-navy rounded-[10px] font-semibold text-[12.5px] px-4 py-2 border-none cursor-pointer hover:bg-[#e8eaf0] transition-colors">⟳ Refresh</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[12.5px]">
+            <thead>
+              <tr class="border-b border-[#f0f2f7] bg-[#fafafa]">
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Date</th>
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Director</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Type</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Method</th>
+                <th class="text-left px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Instrument No.</th>
+                <th class="text-right px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Amount</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Status</th>
+                <th class="text-center px-4 py-3 font-semibold text-navy/50 uppercase tracking-wide text-[10.5px]">Action</th>
+              </tr>
+            </thead>
+            <tbody id="clearing-tbody">
+              <tr><td colspan="8" class="text-center py-10 text-navy/35">
+                <div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div>
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirm Clear Instrument Modal -->
+    <div id="m-clear-instrument" class="modal-bg" onclick="if(event.target===this)closeModal('m-clear-instrument')">
+      <div class="modal-box">
+        <div class="text-[20px] font-bold text-navy mb-1">Clear Instrument</div>
+        <div id="clear-inst-summary" class="text-[13px] text-navy/60 mb-4 font-medium"></div>
+        <div class="text-[12.5px] text-navy/50 bg-[#F4F4F4] rounded-xl p-4 mb-4">
+          Clearing this instrument will finalize the director's investment/withdrawal, update ownership %, and move the bank balance now. This cannot be undone from here.
+        </div>
+        <div class="flex flex-col gap-2 mt-2">
+          <button onclick="confirmClearInstrument()" class="w-full bg-brand text-white rounded-[10px] font-semibold text-[13px] py-2.5 border-none cursor-pointer hover:bg-brand-dark transition-colors">Confirm Clear</button>
+          <button onclick="closeModal('m-clear-instrument')" class="w-full bg-transparent text-navy border border-[#d4d7e3] rounded-[10px] font-semibold text-[13px] py-2.5 cursor-pointer hover:border-navy transition-colors">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Manual Repay Modal -->
     <div id="m-loan-repay" class="modal-bg" onclick="if(event.target===this)closeModal('m-loan-repay')">
       <div class="modal-box">
@@ -841,6 +937,41 @@ $base_ip_path = trim($ip_port, "/");
         <option value="">— Select Bank Account —</option>
       </select>
     </div>
+    <div class="form-group">
+      <label class="inp-label">Transfer Type <span class="text-red-400">*</span></label>
+      <select id="mi-method" class="inp" onchange="onTransferMethodChange('mi')">
+        <option value="cash">Cash</option>
+        <option value="npsb">NPSB</option>
+        <option value="bftn">BFTN</option>
+        <option value="rtgs">RTGS (Instrument — pending clearance)</option>
+        <option value="eft">EFT (Instrument — pending clearance)</option>
+        <option value="cheque">Cheque (Instrument — pending clearance)</option>
+        <option value="gateway">Gateway (Instrument — pending clearance)</option>
+      </select>
+    </div>
+    <div id="mi-instrument-fields" style="display:none">
+      <div class="form-group">
+        <label class="inp-label">Instrument No.</label>
+        <input type="text" id="mi-instrument-no" class="inp" placeholder="Cheque/RTGS/EFT reference no." />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Instrument Date</label>
+        <input type="date" id="mi-instrument-date" class="inp" />
+      </div>
+    </div>
+    <div id="mi-charge-fields" style="display:none">
+      <div class="form-group">
+        <label class="inp-label">Bank Charge (BDT)</label>
+        <input type="number" id="mi-charge-amt" class="inp" placeholder="0.00" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Charge Borne By</label>
+        <select id="mi-charge-by" class="inp">
+          <option value="director">Director (deducted from investment)</option>
+          <option value="company">Company (deducted from company bank)</option>
+        </select>
+      </div>
+    </div>
     <div id="mi-prev" class="bg-brand/10 border border-brand/25 rounded-xl p-4 mb-4" style="display:none">
       <div class="flex justify-between text-[13px] mb-2">
         <span class="text-navy/50 font-medium">New Investment</span>
@@ -886,6 +1017,41 @@ $base_ip_path = trim($ip_port, "/");
       <select id="mw-bank" class="inp">
         <option value="">— Select Bank Account —</option>
       </select>
+    </div>
+    <div class="form-group">
+      <label class="inp-label">Transfer Type <span class="text-red-400">*</span></label>
+      <select id="mw-method" class="inp" onchange="onTransferMethodChange('mw')">
+        <option value="cash">Cash</option>
+        <option value="npsb">NPSB</option>
+        <option value="bftn">BFTN</option>
+        <option value="rtgs">RTGS (Instrument — pending clearance)</option>
+        <option value="eft">EFT (Instrument — pending clearance)</option>
+        <option value="cheque">Cheque (Instrument — pending clearance)</option>
+        <option value="gateway">Gateway (Instrument — pending clearance)</option>
+      </select>
+    </div>
+    <div id="mw-instrument-fields" style="display:none">
+      <div class="form-group">
+        <label class="inp-label">Instrument No.</label>
+        <input type="text" id="mw-instrument-no" class="inp" placeholder="Cheque/RTGS/EFT reference no." />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Instrument Date</label>
+        <input type="date" id="mw-instrument-date" class="inp" />
+      </div>
+    </div>
+    <div id="mw-charge-fields" style="display:none">
+      <div class="form-group">
+        <label class="inp-label">Bank Charge (BDT)</label>
+        <input type="number" id="mw-charge-amt" class="inp" placeholder="0.00" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="inp-label">Charge Borne By</label>
+        <select id="mw-charge-by" class="inp">
+          <option value="director">Director (deducted from payout)</option>
+          <option value="company">Company (deducted from company bank)</option>
+        </select>
+      </div>
     </div>
     <div id="mw-prev" class="bg-red-50 border border-red-100 rounded-xl p-4 mb-3" style="display:none">
       <div class="flex justify-between text-[13px] mb-2">
@@ -1137,6 +1303,12 @@ const API = {
     delete:  '../api/directors/delete.php',
     summary: '../api/directors/summary.php',
     details: id => `../api/directors/details.php?id=${id}`,
+    quotaConfig:     '../api/directors/quota-config.php',
+    quotaRaise:      '../api/directors/quota-raise-request.php',
+    quotaFulfillment:'../api/directors/quota-fulfillment.php',
+    pendingInstruments: '../api/directors/pending-instruments.php',
+    clearInstrument:    '../api/directors/clear-instrument.php',
+    chargeRates:        '../api/directors/charge-rates.php',
   },
   tx: {
     get:      id => `../api/director_transactions/get.php?director_id=${id}`,
@@ -1169,8 +1341,10 @@ const API = {
 };
 
 // ── State ────────────────────────────────────────────────────────────────────
-const BASE_PRICE = <?php echo (int)$cleanBasePrice; ?>;
-// alert(BASE_PRICE)
+// Director Fixed Quota (BDT) — the base contribution amount, read from
+// app_config.director_fixed_quota via quota-config.php. This is NOT used
+// for ownership % anymore (see own() below) — ownership is headcount-based.
+const BASE_PRICE = <?php echo (float)$cleanBasePrice; ?>;
 let S = { dirs: [], summary: {}, plChart: null, bankAccounts: [] };
 let modalTarget = null;
 const AV = ['#50BC81','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#14b8a6'];
@@ -1178,7 +1352,13 @@ const AV = ['#50BC81','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const fmt   = v => 'BDT ' + Number(v).toLocaleString('en-BD', {minimumFractionDigits:2, maximumFractionDigits:2});
 const pct   = v => (Number(v)||0).toFixed(4) + '%';
-const own   = inv => ((inv/BASE_PRICE)*12.5);
+// Ownership is headcount-based now (100 / active directors) — the amount
+// invested does NOT change it. This replaces the old unit-based formula
+// (inv/BASE_PRICE)*12.5, which no longer matches how the backend
+// (director-calculation.php's calcOwnership()) actually computes it.
+// Preview functions call this just to show "ownership stays the same".
+const own = () => S.dirs.length ? round4(100 / S.dirs.length) : 0;
+const round4 = v => Math.round(v * 10000) / 10000;
 const avCol = i  => AV[i % AV.length];
 const avLtr = n  => (n||'?')[0].toUpperCase();
 const dateStr = d => new Date(d).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
@@ -1225,6 +1405,7 @@ const pageTitles = {
   dividend:  ['Dividend','Calculate & disburse director dividends'],
   loans:     ['Director Loans','Issue & track director-to-director loans'],
   reinvest:  ['Reinvestment','Reinvest dividends or manual cash into equity'],
+  clearing:  ['Instrument Clearing','Clear pending RTGS/EFT/Cheque/Gateway director transactions'],
 };
 
 function nav(page) {
@@ -1244,6 +1425,7 @@ function nav(page) {
     if (page === 'dividend')    { loadDivMonths(); loadDivHistory(); populateBankSelect('div-bank'); }
     if (page === 'loans')       { loadLoans(); populateLoanDirectorSelects(); }
     if (page === 'reinvest')    { loadReinvestData(); populateBankSelect('ri-bank-id'); }
+    if (page === 'clearing')    loadPendingInstruments();
 }
 
 // ── Sidebar (mobile) ─────────────────────────────────────────────────────────
@@ -1358,6 +1540,8 @@ async function renderRecentActivity() {
 //  SETTINGS
 // ═══════════════════════════════════════════════════
 async function renderSettings() {
+  loadDirectorQuota();
+  renderChargeRatesPanel();
   try {
     S.dirs = await api(API.directors.getAll);
     const tbody = document.getElementById('s-tbody');
@@ -1399,6 +1583,31 @@ async function renderSettings() {
       </tr>
     `).join('');
   } catch(e) { toast('Failed to load directors: ' + e.message, 'error'); }
+}
+
+// ── Director Fixed Quota (base contribution amount) ───────────────────────────
+async function loadDirectorQuota() {
+  const input = document.getElementById('quota-input');
+  if (!input) return; // not rendered for this user (non-super-admin)
+  try {
+    const data = await api(API.directors.quotaConfig);
+    input.value = data.director_fixed_quota;
+    document.getElementById('quota-current-label').textContent =
+      `Current: ${fmt(data.director_fixed_quota)} · ${data.active_directors} active director${data.active_directors!==1?'s':''}`;
+  } catch(e) {
+    document.getElementById('quota-current-label').textContent = 'Could not load current quota.';
+  }
+}
+
+async function saveDirectorQuota() {
+  const input = document.getElementById('quota-input');
+  const val = parseFloat(input.value);
+  if (!val || val <= 0) { toast('Enter a valid quota amount', 'error'); return; }
+  try {
+    const data = await api(API.directors.quotaConfig, 'POST', { director_fixed_quota: val });
+    toast(data.message || 'Quota updated', 'success');
+    loadDirectorQuota();
+  } catch(e) { toast('Failed to update quota: ' + e.message, 'error'); }
 }
 
 // ═══════════════════════════════════════════════════
@@ -1502,7 +1711,11 @@ function wzInvestPreview() {
   const inv  = parseFloat(document.getElementById('wz-invest').value) || 0;
   const prev = document.getElementById('wz-own-preview');
   if (inv > 0) {
-    document.getElementById('wz-own-pct').textContent = pct(own(inv));
+    // Adding a new director changes the headcount (n+1), so ownership %
+    // is recalculated for the new total — it is NOT based on the amount.
+    const isEdit = !!document.getElementById('wz-edit-id').value;
+    const newCount = S.dirs.length + (isEdit ? 0 : 1);
+    document.getElementById('wz-own-pct').textContent = pct(newCount ? round4(100 / newCount) : 0);
     prev.style.display = '';
   } else {
     prev.style.display = 'none';
@@ -1707,6 +1920,11 @@ function openInvest(id) {
   document.getElementById('mi-amt').value  = '';
   document.getElementById('mi-note').value = 'Investment';
   document.getElementById('mi-prev').style.display = 'none';
+  document.getElementById('mi-method').value = 'cash';
+  document.getElementById('mi-instrument-no').value = '';
+  document.getElementById('mi-instrument-date').value = '';
+  document.getElementById('mi-charge-amt').value = '';
+  onTransferMethodChange('mi');
   populateBankSelect('mi-bank');
   openModal('m-invest');
   setTimeout(() => document.getElementById('mi-amt').focus(), 200);
@@ -1718,7 +1936,8 @@ function prevInvest() {
   const prev = document.getElementById('mi-prev');
   if (add > 0) {
     document.getElementById('mi-ni').textContent = fmt(d.total_investment + add);
-    document.getElementById('mi-no').textContent = pct(own(d.total_investment + add));
+    // Headcount doesn't change on an investment — ownership % stays the same.
+    document.getElementById('mi-no').textContent = pct(own());
     prev.style.display = 'block';
   } else prev.style.display = 'none';
 }
@@ -1729,12 +1948,17 @@ async function confirmInvest() {
   const bankId = document.getElementById('mi-bank').value;
   if (add <= 0)   { toast('Enter a valid amount', 'warn'); return; }
   if (!bankId)    { toast('Please select a bank account', 'warn'); return; }
+  const payload = buildTransferPayload('mi', { director_id: modalTarget, amount: add, note, bank_account_id: bankId });
+  if (payload === null) return; // validation failed, message already shown
   try {
-    const res = await api(API.tx.invest, 'POST', { director_id: modalTarget, amount: add, note, bank_account_id: bankId });
-    // Update local state
+    const res = await api(API.tx.invest, 'POST', payload);
     const d = S.dirs.find(d => d.sys_id == modalTarget);
-    if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
-    toast(`${fmt(add)} invested for ${d?.name}`, 'success');
+    if (res.status === 'pending') {
+      toast(`${fmt(add)} queued as a pending ${payload.transfer_method.toUpperCase()} instrument for ${d?.name}`, 'success');
+    } else {
+      if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
+      toast(`${fmt(add)} invested for ${d?.name}`, 'success');
+    }
     closeModal('m-invest');
     refreshCurrentPage();
   } catch(e) { toast(e.message, 'error'); }
@@ -1750,6 +1974,11 @@ function openWithdraw(id) {
   document.getElementById('mw-note').value = 'Withdrawal';
   document.getElementById('mw-prev').style.display = 'none';
   document.getElementById('mw-err').style.display  = 'none';
+  document.getElementById('mw-method').value = 'cash';
+  document.getElementById('mw-instrument-no').value = '';
+  document.getElementById('mw-instrument-date').value = '';
+  document.getElementById('mw-charge-amt').value = '';
+  onTransferMethodChange('mw');
   populateBankSelect('mw-bank');
   openModal('m-withdraw');
   setTimeout(() => document.getElementById('mw-amt').focus(), 200);
@@ -1764,7 +1993,8 @@ function prevWithdraw() {
   err.style.display = 'none';
   if (amt > 0) {
     document.getElementById('mw-ni').textContent = fmt(d.total_investment - amt);
-    document.getElementById('mw-no').textContent = pct(own(d.total_investment - amt));
+    // Headcount doesn't change on a withdrawal — ownership % stays the same.
+    document.getElementById('mw-no').textContent = pct(own());
     prev.style.display = 'block';
   } else prev.style.display = 'none';
 }
@@ -1777,13 +2007,122 @@ async function confirmWithdraw() {
   if (!bankId)  { toast('Please select a bank account', 'warn'); return; }
   const d = S.dirs.find(d => d.sys_id == modalTarget);
   if (amt > (d?.total_investment || 0)) { toast('Exceeds current investment', 'warn'); return; }
+  const payload = buildTransferPayload('mw', { director_id: modalTarget, amount: amt, note, bank_account_id: bankId });
+  if (payload === null) return;
   try {
-    const res = await api(API.tx.withdraw, 'POST', { director_id: modalTarget, amount: amt, note, bank_account_id: bankId });
-    if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
-    toast(`${fmt(amt)} withdrawn from ${d?.name}`, 'success');
+    const res = await api(API.tx.withdraw, 'POST', payload);
+    if (res.status === 'pending') {
+      toast(`${fmt(amt)} queued as a pending ${payload.transfer_method.toUpperCase()} instrument for ${d?.name}`, 'success');
+    } else {
+      if (d) { d.total_investment = res.total_investment; d.ownership_percent = res.ownership_percent; }
+      toast(`${fmt(amt)} withdrawn from ${d?.name}`, 'success');
+    }
     closeModal('m-withdraw');
     refreshCurrentPage();
   } catch(e) { toast(e.message, 'error'); }
+}
+
+// ── Transfer method / charge helpers (shared by Invest & Withdraw modals) ──
+
+// Cache of admin-configured charge rates, loaded once at boot via
+// api/directors/charge-rates.php. { npsb: {charge_amount, is_variable}, ... }
+let chargeRatesCache = null;
+
+async function loadChargeRates() {
+  try {
+    const res = await api(API.directors.chargeRates, 'GET');
+    chargeRatesCache = res.rates || {};
+  } catch(e) {
+    chargeRatesCache = {}; // fall back to manual entry if this fails
+  }
+}
+
+const CHARGE_METHOD_LABELS = { npsb: 'NPSB', bftn: 'BFTN', rtgs: 'RTGS', eft: 'EFT', gateway: 'Gateway' };
+
+// Renders the super-admin "Bank Charge Rates" panel in Settings (no-op if
+// the panel isn't in the DOM — e.g. a non-super-admin viewing the page).
+async function renderChargeRatesPanel() {
+  const container = document.getElementById('charge-rates-rows');
+  if (!container) return;
+
+  if (!chargeRatesCache) await loadChargeRates();
+
+  container.innerHTML = Object.keys(CHARGE_METHOD_LABELS).map(method => {
+    const rate = chargeRatesCache[method] || { charge_amount: 0, is_variable: false };
+    return `<div class="flex items-center gap-2 flex-wrap">
+      <span class="text-[12.5px] font-semibold text-navy w-[70px]">${CHARGE_METHOD_LABELS[method]}</span>
+      <div class="relative">
+        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-[12px] text-navy/40 font-semibold">BDT</span>
+        <input type="number" id="cr-amt-${method}" min="0" step="0.01" value="${rate.charge_amount}"
+               class="pl-11 pr-3 py-1.5 rounded-lg border border-[#e8eaf0] text-[12.5px] font-semibold text-navy w-[150px] focus:outline-none focus:border-brand" />
+      </div>
+      <label class="flex items-center gap-1.5 text-[11.5px] text-navy/55 cursor-pointer">
+        <input type="checkbox" id="cr-var-${method}" ${rate.is_variable ? 'checked' : ''} />
+        Variable (leave blank for manual entry)
+      </label>
+      <button onclick="saveChargeRate('${method}')" class="bg-[#F4F4F4] text-navy rounded-lg font-semibold text-[11.5px] px-3 py-1.5 border-none cursor-pointer hover:bg-[#e8eaf0] transition-colors">Save</button>
+    </div>`;
+  }).join('');
+}
+
+async function saveChargeRate(method) {
+  const amount     = parseFloat(document.getElementById(`cr-amt-${method}`).value) || 0;
+  const isVariable = document.getElementById(`cr-var-${method}`).checked;
+  try {
+    await api(API.directors.chargeRates, 'POST', {
+      transfer_method: method, charge_amount: amount, is_variable: isVariable ? 1 : 0
+    });
+    toast(`${CHARGE_METHOD_LABELS[method]} charge rate updated`, 'success');
+    await loadChargeRates(); // refresh cache so new Invest/Withdraw modals use it
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+function onTransferMethodChange(prefix) {
+  const method = document.getElementById(`${prefix}-method`).value;
+  const isInstrument = ['rtgs', 'eft', 'cheque', 'gateway'].includes(method);
+  const hasCharge     = ['npsb', 'bftn', 'rtgs', 'eft', 'gateway'].includes(method);
+  document.getElementById(`${prefix}-instrument-fields`).style.display = isInstrument ? '' : 'none';
+  document.getElementById(`${prefix}-charge-fields`).style.display    = hasCharge ? '' : 'none';
+
+  const chargeInput = document.getElementById(`${prefix}-charge-amt`);
+  if (!hasCharge) {
+    chargeInput.value = '';
+    return;
+  }
+
+  // Auto-suggest the charge from the configured rate table — the user
+  // can still type over this value manually before confirming.
+  const rate = chargeRatesCache && chargeRatesCache[method];
+  if (rate && !rate.is_variable) {
+    chargeInput.value = rate.charge_amount > 0 ? rate.charge_amount : '';
+  } else {
+    chargeInput.value = ''; // variable (e.g. Gateway) — leave for manual entry
+  }
+}
+
+// Reads the Transfer Type + charge + instrument fields for modal `prefix`
+// (mi / mw), validates them, and merges into `base`. Returns null (and
+// shows a toast) if validation fails.
+function buildTransferPayload(prefix, base) {
+  const method = document.getElementById(`${prefix}-method`).value || 'cash';
+  const payload = { ...base, transfer_method: method };
+
+  const isInstrument = ['rtgs', 'eft', 'cheque', 'gateway'].includes(method);
+  if (isInstrument) {
+    payload.instrument_no   = document.getElementById(`${prefix}-instrument-no`).value.trim();
+    payload.instrument_date = document.getElementById(`${prefix}-instrument-date`).value;
+  }
+
+  const hasCharge = ['npsb', 'bftn', 'rtgs', 'eft', 'gateway'].includes(method);
+  if (hasCharge) {
+    const chargeAmt = parseFloat(document.getElementById(`${prefix}-charge-amt`).value) || 0;
+    if (chargeAmt > 0) {
+      payload.charge_amount   = chargeAmt;
+      payload.charge_borne_by = document.getElementById(`${prefix}-charge-by`).value;
+    }
+  }
+
+  return payload;
 }
 
 // ── Delete ────────────────────────────────────────────────────────────────────
@@ -1810,6 +2149,82 @@ function refreshCurrentPage() {
   if (document.getElementById('page-settings').classList.contains('active'))   renderSettings();
   if (document.getElementById('page-profiles').classList.contains('active'))   renderProfiles();
   if (document.getElementById('page-dividend').classList.contains('active'))   renderDivTable();
+  if (document.getElementById('page-clearing').classList.contains('active'))   loadPendingInstruments();
+  refreshClearingBadge();
+}
+
+// ═══════════════════════════════════════════════════
+//  DIRECTOR INSTRUMENT CLEARING
+// ═══════════════════════════════════════════════════
+let clearingTarget = null; // sys_id of the instrument awaiting confirmation
+
+const CLEARING_METHOD_LABEL = { rtgs:'RTGS', eft:'EFT', cheque:'Cheque', gateway:'Gateway', npsb:'NPSB', bftn:'BFTN', cash:'Cash' };
+
+async function loadPendingInstruments() {
+  const tbody = document.getElementById('clearing-tbody');
+  tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-navy/35"><div class="flex items-center justify-center gap-2"><div class="w-4 h-4 border-2 border-brand/30 border-t-brand rounded-full animate-spin"></div> Loading…</div></td></tr>`;
+  try {
+    const res = await api(API.directors.pendingInstruments, 'GET');
+    const rows = res.instruments || [];
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-navy/35">No instrument records yet.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(r => {
+      const typeLabel = r.direction === 'debit' ? 'Withdrawal' : 'Investment';
+      const typeColor = r.direction === 'debit' ? 'text-red-500' : 'text-brand';
+      const statusBadge = r.status === 'pending'
+        ? `<span class="bg-amber-100 text-amber-700 text-[10.5px] font-bold px-2 py-1 rounded-full">PENDING</span>`
+        : `<span class="bg-green-100 text-green-700 text-[10.5px] font-bold px-2 py-1 rounded-full">CLEARED</span>`;
+      const actionBtn = r.status === 'pending'
+        ? `<button onclick="openClearInstrument('${r.sys_id}', '${r.director_name.replace(/'/g,"\\'")}', '${r.transfer_method}', ${r.amount}, '${typeLabel}')" class="bg-brand text-white rounded-lg font-semibold text-[11.5px] px-3 py-1.5 border-none cursor-pointer hover:bg-brand-dark transition-colors">Clear</button>`
+        : `<span class="text-navy/30 text-[11.5px]">—</span>`;
+      return `<tr class="border-b border-[#f0f2f7] hover:bg-[#fafafa]">
+        <td class="px-4 py-3 text-navy/70">${r.instrument_date || r.date || '—'}</td>
+        <td class="px-4 py-3 font-medium text-navy">${r.director_name || '—'}</td>
+        <td class="px-4 py-3 text-center font-semibold ${typeColor}">${typeLabel}</td>
+        <td class="px-4 py-3 text-center text-navy/70">${CLEARING_METHOD_LABEL[r.transfer_method] || r.transfer_method.toUpperCase()}</td>
+        <td class="px-4 py-3 text-navy/60">${r.instrument_no || '—'}</td>
+        <td class="px-4 py-3 text-right font-semibold text-navy">${fmt(r.amount)}</td>
+        <td class="px-4 py-3 text-center">${statusBadge}</td>
+        <td class="px-4 py-3 text-center">${actionBtn}</td>
+      </tr>`;
+    }).join('');
+    refreshClearingBadge(rows.filter(r => r.status === 'pending').length);
+  } catch(e) {
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-red-400">${e.message}</td></tr>`;
+  }
+}
+
+async function refreshClearingBadge(knownCount = null) {
+  const badge = document.getElementById('clearing-badge');
+  if (!badge) return;
+  let count = knownCount;
+  if (count === null) {
+    try {
+      const res = await api(API.directors.pendingInstruments, 'GET');
+      count = (res.instruments || []).filter(r => r.status === 'pending').length;
+    } catch(e) { return; }
+  }
+  if (count > 0) { badge.textContent = count; badge.style.display = ''; }
+  else { badge.style.display = 'none'; }
+}
+
+function openClearInstrument(sysId, directorName, method, amount, typeLabel) {
+  clearingTarget = sysId;
+  document.getElementById('clear-inst-summary').textContent =
+    `${typeLabel} of ${fmt(amount)} for ${directorName} via ${CLEARING_METHOD_LABEL[method] || method.toUpperCase()}`;
+  openModal('m-clear-instrument');
+}
+
+async function confirmClearInstrument() {
+  if (!clearingTarget) return;
+  try {
+    const res = await api(API.directors.clearInstrument, 'POST', { sys_id: clearingTarget });
+    toast(res.message || 'Instrument cleared', 'success');
+    closeModal('m-clear-instrument');
+    loadPendingInstruments();
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 // ═══════════════════════════════════════════════════
@@ -2537,6 +2952,8 @@ if (window.innerWidth <= 768) document.getElementById('burger').style.display = 
 // Boot dashboard
 renderDashboard();
 loadBankAccounts();
+loadChargeRates();
+refreshClearingBadge();
 </script>
 </body>
 </html>
