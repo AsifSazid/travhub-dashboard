@@ -6,6 +6,11 @@ require __DIR__ . '/../server/db_connection.php';
 
 session_start();
 
+$ip_port = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) {
+    $ip_port = "http://103.104.219.3:898";
+}
+
 // Get invoice ID from URL
 $invoice_id = isset($_GET['id']) ? $_GET['id'] : 0;
 
@@ -226,8 +231,8 @@ try {
 
     // Prepare data for template
     // PLACEHOLDER: adjust to your actual domain once deployed.
-    $baseDomain = 'https://admin.travhub.com.bd';
-    $publicPayUrl = $baseDomain . '/pages/pay-invoice.php?id=' . urlencode($invoice['sys_id']) . '&token=' . urlencode($invoice['public_token'] ?? '');
+    $baseDomain = $ip_port;
+    $publicPayUrl = $baseDomain . 'pages/pay-invoice.php?id=' . urlencode($invoice['sys_id']) . '&token=' . urlencode($invoice['public_token'] ?? '');
     // Using the QRServer free API rather than a PHP QR library, to avoid an
     // extra Composer dependency for one image -- swap for a local generator
     // if offline rendering or a Composer-free-but-self-hosted QR is preferred.
