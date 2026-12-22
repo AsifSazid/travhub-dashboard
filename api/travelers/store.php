@@ -41,7 +41,12 @@
  * passport_info and would conflict with it. Do not add a parallel renewal
  * endpoint in this file; extend the existing Smart Upload path instead.
  */
-session_start();
+// (2026-12-22, Issue #5 fix) this endpoint had no login/session check at
+// all — anyone who could hit the URL could create travelers. requireApiLogin()
+// starts the session itself and exits with a 401 JSON error if not logged in.
+require_once '../../server/api_bootstrap.php';
+requireApiLogin();
+
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
 require '../../server/generate_meta_data.php';

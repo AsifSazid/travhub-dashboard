@@ -4,6 +4,10 @@
  * Handles updating basic info, passport info, and NID info
  */
 
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
+require_once '../../server/api_bootstrap.php';
+requireApiLogin();
+
 require '../../server/db_connection.php';
 
 header('Content-Type: application/json');

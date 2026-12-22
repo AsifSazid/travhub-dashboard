@@ -17,9 +17,12 @@
  */
 
 require_once '../../server/api_bootstrap.php';
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before
+// (session_start() alone, with nothing checked). requireApiLogin() replaces
+// the bare session_start() below — it starts the session itself too.
+requireApiLogin();
 require_once '../../server/db_connection.php';
 require_once '../../server/live_storage.php';
-session_start();
 
 header('Content-Type: application/json');
 ini_set('display_errors', 0);

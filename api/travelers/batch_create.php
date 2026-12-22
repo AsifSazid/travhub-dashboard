@@ -10,7 +10,10 @@
  * Output (JSON):        { success, message, batch: { uuid, sys_id, traveler_id } }
  */
 
-session_start();
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
+require_once '../../server/api_bootstrap.php';
+requireApiLogin();
+
 require '../../server/db_connection.php';
 require '../../server/uuid_with_system_id_generator.php';
 require '../../server/generate_meta_data.php';

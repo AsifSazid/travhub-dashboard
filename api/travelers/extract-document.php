@@ -3,7 +3,10 @@
  * Document Extraction API for Traveler Creation
  * Extracts detailed passport/NID data using Gemini AI
  */
-session_start();
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
+require_once '../../server/api_bootstrap.php';
+requireApiLogin();
+
 require_once '../../server/db_connection.php';
 require_once '../../server/live_storage.php';
 require_once '../../server/make-dir.php';

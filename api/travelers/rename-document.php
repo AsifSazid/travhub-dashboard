@@ -18,6 +18,8 @@
  */
 
 require_once '../../server/api_bootstrap.php';
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
+requireApiLogin();
 require_once '../../server/db_connection.php';
 require_once '../../server/live_storage.php';
 

@@ -15,7 +15,10 @@
  *   { success, links: [{ link_sys_id, other_traveler: {sys_id,name}, relation_label, relation_type }] }
  */
 
-session_start();
+// (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
+require_once '../../server/api_bootstrap.php';
+requireApiLogin();
+
 require '../../server/db_connection.php';
 require '../../server/sys_id_generator_v2.php';
 require '../../server/generate_meta_data.php';

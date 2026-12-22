@@ -60,3 +60,41 @@ if (env('APP_ENV', 'production') === 'development') {
     ini_set('display_errors', '0'); // but never show errors in the JSON response
     ini_set('log_errors', '1');
 }
+
+/**
+ * requireApiLogin() — Issue #5 (Part 1) fix, 2026-12-22.
+ * -------------------------------------------------------
+ * Most traveler-module API endpoints had NO session/auth check at all —
+ * only delete-document.php / restore-document.php checked $_SESSION['role'].
+ * Everything else (store, batch_create, check-duplicate, update*, doc_store,
+ * extract-document, classify-document, commit-documents, move-document,
+ * rename-document, traveler-links) was reachable by anyone who could hit
+ * the URL, logged in or not.
+ *
+ * This is intentionally a SESSION/LOGIN check only — not role-based. It
+ * does not restrict by role (admin-only endpoints like delete-document.php
+ * keep their own separate role==='0' check on top of this). The only
+ * requirement here is: a valid logged-in session must exist.
+ *
+ * Call this once, right after require_once-ing this file, in any
+ * api/travelers/*.php endpoint that doesn't already have its own
+ * (stricter) auth check.
+ *
+ * On failure: emits { success: false, message } as JSON with a 401
+ * status and exits — callers should NOT catch this, it's meant to stop
+ * execution immediately, same as the existing admin-only checks do.
+ */
+function requireApiLogin(): void {
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+
+    if (empty($_SESSION['user_id'])) {
+        http_response_code(401);
+        echo json_encode([
+            'success' => false,
+            'message' => 'আপনি লগইন নেই — এই অ্যাকশনের জন্য লগইন করা আবশ্যক।',
+        ]);
+        exit;
+    }
+}
