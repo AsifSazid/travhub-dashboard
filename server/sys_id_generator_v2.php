@@ -113,6 +113,63 @@ function _b36Max(): int
 /**
  * Generate next sys_id for a given tag.
  */
+/**
+ * ─── Concurrency note (added 2026-12-14) ─────────────────────
+ * generateV2SysId() is called both standalone (own transaction, see
+ * below) and from inside a caller's own transaction (e.g. store.php's
+ * traveler-create chain — see Part 1 item #3). To support both, this
+ * function itself does NOT start/commit a transaction. Instead it
+ * takes a row lock via _v2LockTagYear() that is held until whichever
+ * transaction is currently open (the caller's, or the implicit one
+ * SQL throws you into on first write) commits or rolls back. A
+ * caller that is not already inside a transaction MUST wrap its own
+ * call in $pdo->beginTransaction() / commit() — generateV2IDs() alone
+ * is not safe against races without that.
+ *
+ * The lock is taken on a tiny `sys_id_locks` table (one row per
+ * tag+year), not on the data table itself — this avoids the
+ * no-matching-row edge case where two concurrent "first ever row for
+ * this tag/year" requests would have nothing to FOR UPDATE on the
+ * data table and could both pick block A / serial 0.
+ * ───────────────────────────────────────────────────────────── */
+
+/**
+ * Ensure the lock table exists (idempotent, cheap after first run).
+ */
+function _v2EnsureLockTable(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS sys_id_locks (
+            lock_key VARCHAR(64) PRIMARY KEY,
+            last_block VARCHAR(2) NULL,
+            last_serial VARCHAR(8) NULL
+        ) ENGINE=InnoDB
+    ");
+}
+
+/**
+ * Take (and if needed create) the row lock for a given tag+year.
+ * MUST be called inside an open transaction — the caller is
+ * responsible for beginTransaction()/commit()/rollBack().
+ * Returns the locked row (or null if it didn't exist and was just created).
+ */
+function _v2LockTagYear(PDO $pdo, string $lockKey): ?array
+{
+    _v2EnsureLockTable($pdo);
+
+    // Try to insert a fresh lock row; ignore if it already exists.
+    // This makes the very first call for a tag+year also go through
+    // the same FOR UPDATE path below instead of a separate branch.
+    $pdo->prepare("INSERT IGNORE INTO sys_id_locks (lock_key) VALUES (?)")
+        ->execute([$lockKey]);
+
+    $stmt = $pdo->prepare("SELECT last_block, last_serial FROM sys_id_locks WHERE lock_key = ? FOR UPDATE");
+    $stmt->execute([$lockKey]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    return ($row && $row['last_block'] !== null) ? $row : null;
+}
+
 function generateV2SysId(PDO $pdo, string $tag): string
 {
     $registry = _v2Registry();
@@ -125,23 +182,13 @@ function generateV2SysId(PDO $pdo, string $tag): string
     $short = $registry[$tag]['short'];
     $yy    = date('y'); // e.g. "26"
 
-    $stmt = $pdo->prepare("
-        SELECT sys_id
-        FROM `{$table}`
-        WHERE sys_id LIKE :pattern
-        ORDER BY id DESC
-        LIMIT 1
-    ");
-    $stmt->execute([':pattern' => "THR-_{$yy}-{$short}-%"]);
-    $last = $stmt->fetchColumn();
+    $lockKey = "{$tag}:{$yy}";
+    $lockedRow = _v2LockTagYear($pdo, $lockKey); // blocks here until any other request for the same tag+year commits/rolls back
 
-    if ($last) {
-        $parts  = explode('-', $last);
-        $blockYY = $parts[1];
-        $block   = $blockYY[0];
-        $serial  = $parts[3];
-
-        $serialInt = fromB36($serial);
+    if ($lockedRow) {
+        // Fast path: lock row already has the last-issued block/serial — no need to re-scan the data table.
+        $block     = $lockedRow['last_block'];
+        $serialInt = fromB36($lockedRow['last_serial']);
 
         if ($serialInt >= _b36Max()) {
             $nextBlock = chr(ord(strtoupper($block)) + 1);
@@ -154,11 +201,50 @@ function generateV2SysId(PDO $pdo, string $tag): string
             $serialInt++;
         }
     } else {
-        $block     = 'A';
-        $serialInt = 0;
+        // First call for this tag+year (lock row just created empty) —
+        // fall back to scanning the data table once, in case rows
+        // already exist from before this lock table was introduced.
+        $stmt = $pdo->prepare("
+            SELECT sys_id
+            FROM `{$table}`
+            WHERE sys_id LIKE :pattern
+            ORDER BY id DESC
+            LIMIT 1
+        ");
+        $stmt->execute([':pattern' => "THR-_{$yy}-{$short}-%"]);
+        $last = $stmt->fetchColumn();
+
+        if ($last) {
+            $parts   = explode('-', $last);
+            $blockYY = $parts[1];
+            $block   = $blockYY[0];
+            $serial  = $parts[3];
+
+            $serialInt = fromB36($serial);
+
+            if ($serialInt >= _b36Max()) {
+                $nextBlock = chr(ord(strtoupper($block)) + 1);
+                if ($nextBlock > 'Z') {
+                    throw new Exception("sys_id_generator_v2: odometer overflow for tag '{$tag}' in year {$yy}");
+                }
+                $block     = $nextBlock;
+                $serialInt = 0;
+            } else {
+                $serialInt++;
+            }
+        } else {
+            $block     = 'A';
+            $serialInt = 0;
+        }
     }
 
     $serial = toB36($serialInt, 4);
+
+    // Persist the new last-issued block/serial onto the locked row —
+    // still inside the same lock/transaction, so no one else can read
+    // a stale value until this commits.
+    $pdo->prepare("UPDATE sys_id_locks SET last_block = ?, last_serial = ? WHERE lock_key = ?")
+        ->execute([$block, $serial, $lockKey]);
 
     return "THR-{$block}{$yy}-{$short}-{$serial}";
 }
@@ -183,9 +269,45 @@ function buildCustomUUID(string $block, string $yy, string $serial): string
 
 // ─── Public API ──────────────────────────────────────────────
 
+/**
+ * Generate a sys_id + uuid for $tag, safely under concurrent calls.
+ *
+ * If the caller is NOT already inside a transaction, this starts and
+ * commits its own transaction around the lock+generate step. If the
+ * caller IS already inside a transaction (e.g. store.php's atomic
+ * traveler-create chain, see Part 1 item #3), this detects that via
+ * $pdo->inTransaction() and does NOT start a nested one — the lock
+ * row stays held until the caller's own transaction commits/rolls
+ * back, which is what we want (the ID must not be reused even if the
+ * rest of the caller's work fails and rolls back after this point —
+ * see note below on "burned" IDs).
+ *
+ * Note on rollback: if the caller's transaction rolls back AFTER this
+ * returns a sys_id, that sys_id is "burned" (skipped, never reused) —
+ * this is intentional and standard practice (same as a DB AUTO_INCREMENT
+ * column after a rolled-back insert). It avoids reintroducing a race
+ * where two callers could receive the same ID after a rollback.
+ */
 function generateV2IDs(PDO $pdo, string $tag): array
 {
-    $sysId = generateV2SysId($pdo, $tag);
+    $ownTransaction = !$pdo->inTransaction();
+
+    if ($ownTransaction) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $sysId = generateV2SysId($pdo, $tag);
+
+        if ($ownTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 
     $parts  = explode('-', $sysId);
     $blockYY = $parts[1];

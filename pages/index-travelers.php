@@ -7,6 +7,12 @@
     <link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- 2026-12-22: this link was missing here (present on other pages like
+         create-traveler.php), which meant header.php's .notification-panel /
+         .user-menu CSS rules (opacity:0; pointer-events:none; by default)
+         never applied — so the notification bell panel rendered open/clickable
+         on page load instead of hidden. -->
+    <link rel="stylesheet" href="../assets/css/style.css">
     <style>
         .grid-card {
             transition: all 0.2s ease;

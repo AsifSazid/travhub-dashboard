@@ -354,11 +354,12 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
 
                 <!-- Messages -->
                 <div id="messageContainer" class="hidden mt-4">
-                    <div id="successMessage" class="hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded">
+                    <div id="successMessage" class="hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative">
                         <span id="successText"></span>
                     </div>
-                    <div id="errorMessage" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+                    <div id="errorMessage" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative">
                         <span id="errorText"></span>
+                        <button type="button" onclick="dismissMessage()" class="absolute top-2 right-2 text-lg leading-none opacity-70 hover:opacity-100" aria-label="Close">&times;</button>
                     </div>
                 </div>
             </div>
@@ -387,6 +388,14 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         let duplicateFound = false;
         let duplicateData = null;
         let forceCreate = false;
+        // (2026-12-22, Issue #4 fix) true while an auto-triggered or manual
+        // duplicate-check request is in flight. createTraveler() must never
+        // run while this is true — otherwise the 500ms setTimeout()+network
+        // gap before checkDuplicate() resolves is a race: duplicateFound is
+        // still false (its initial value) and a real duplicate can slip
+        // through uncaught. The Create button is kept disabled for the same
+        // window as a UX guard, but this flag is the actual guard.
+        let isDuplicateCheckRunning = false;
     
         // Update labels based on document type
         function onDocumentTypeChange() {
@@ -536,7 +545,20 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                         `Extracted: ${result.data.full_name || 'N/A'} | ${result.data.document_number || 'N/A'} | DOB: ${result.data.date_of_birth || 'N/A'}`;
                     
                     showMessage('Document extracted successfully! Review details below.', 'success');
-                    
+
+                    // (2026-12-22, Issue #4 fix) Lock the Create button the
+                    // instant extraction finishes, not just when
+                    // checkDuplicate() itself starts — this closes the race
+                    // window during the 500ms delay below too. isDuplicateCheckRunning
+                    // is the real guard (checked inside createTraveler()); the
+                    // disabled button is a UX reinforcement of the same guard.
+                    isDuplicateCheckRunning = true;
+                    const createBtnEl = document.getElementById('createBtn');
+                    if (createBtnEl) {
+                        createBtnEl.disabled = true;
+                        createBtnEl.dataset.pendingDupCheck = '1';
+                    }
+
                     // Auto-check duplicates after extraction
                     setTimeout(() => checkDuplicate(), 500);
                 } else {
@@ -565,13 +587,28 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
     
             if (!fullName && !documentNumber && !dateOfBirth) {
                 showMessage('Please enter at least one field to check for duplicates.', 'warning');
+                // (Issue #4) nothing to check, so release any lock the
+                // extraction-finished handler may have placed on the Create button.
+                isDuplicateCheckRunning = false;
+                releaseCreateButtonDupCheckLock();
                 return;
             }
-    
+
+            // (2026-12-22, Issue #4 fix) mark a check as in-flight and lock
+            // the Create button for the duration — this covers both the
+            // auto-triggered check after extraction and a manual
+            // "Check for Duplicates" click.
+            isDuplicateCheckRunning = true;
+            const createBtnDup = document.getElementById('createBtn');
+            if (createBtnDup) {
+                createBtnDup.disabled = true;
+                createBtnDup.dataset.pendingDupCheck = '1';
+            }
+
             const btn = document.getElementById('checkDuplicateBtn');
             btn.disabled = true;
             btn.innerHTML = '<div class="animate-spin rounded-full h-4 w-4 border-b-2 border-yellow-600 inline-block mr-2"></div>Checking...';
-    
+
             try {
                 const response = await fetch(CHECK_DUPLICATE_API, {
                     method: 'POST',
@@ -610,12 +647,39 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                 }
             } catch (error) {
                 showMessage('Error checking duplicates: ' + error.message, 'error');
+                // (Issue #4) on a network/error failure we don't know either
+                // way, so don't leave the user stuck — but duplicateFound
+                // keeps its previous value (safer default: if it was already
+                // true, stay blocked; createTraveler() will still show the
+                // normal "review duplicates" message rather than silently creating).
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fas fa-search mr-2"></i>Check for Duplicates';
+
+                // (2026-12-22, Issue #4 fix) the check is no longer in-flight.
+                isDuplicateCheckRunning = false;
+                // Only actually unlock the Create button if no duplicate is
+                // pending review — if one is, createTraveler()'s existing
+                // duplicateFound guard keeps it blocked until the user picks
+                // Proceed/Cancel/Modify, same as before this fix.
+                if (!duplicateFound) {
+                    releaseCreateButtonDupCheckLock();
+                }
             }
         }
-    
+
+        // (2026-12-22, Issue #4 fix) re-enables the Create button only if we
+        // were the one who locked it for a duplicate-check (dataset marker),
+        // so we never accidentally re-enable a button disabled for some
+        // other reason (e.g. mid-submit).
+        function releaseCreateButtonDupCheckLock() {
+            const createBtnEl = document.getElementById('createBtn');
+            if (createBtnEl && createBtnEl.dataset.pendingDupCheck === '1') {
+                createBtnEl.disabled = false;
+                delete createBtnEl.dataset.pendingDupCheck;
+            }
+        }
+
         // Show duplicate results
         function showDuplicateResults(duplicates) {
             const container = document.getElementById('duplicateResults');
@@ -748,22 +812,38 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         function cancelDuplicates() {
             document.getElementById('duplicateResults').classList.add('hidden');
             duplicateFound = false;
+            // (Issue #4) duplicate situation resolved (cancelled) — release the Create button.
+            releaseCreateButtonDupCheckLock();
             showMessage('Creation cancelled. You can modify details and try again.', 'info');
         }
-    
+
         // Modify details (keep form data, just hide duplicate results)
         function modifyDetails() {
             document.getElementById('duplicateResults').classList.add('hidden');
             duplicateFound = false;
+            // (Issue #4) user chose to edit and retry — release the Create button.
+            // A fresh checkDuplicate() call (manual or next auto-check) will re-lock it if needed.
+            releaseCreateButtonDupCheckLock();
             showMessage('You can now modify the details. The duplicate results have been hidden.', 'info');
-            
+
             // Scroll back to the form
             document.getElementById('fullName').focus();
             document.getElementById('fullName').scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
-    
+
         // Create traveler
         async function createTraveler() {
+            // (2026-12-22, Issue #4 fix) the real guard: never submit while a
+            // duplicate-check is in flight, whether that's the 500ms
+            // auto-triggered check after extraction or a manual
+            // "Check for Duplicates" click. The disabled Create button
+            // prevents a normal click from reaching here at all, but this
+            // guard also covers any programmatic call path.
+            if (isDuplicateCheckRunning) {
+                showMessage('Duplicate check চলছে, একটু অপেক্ষা করুন...', 'warning');
+                return;
+            }
+
             if (duplicateFound && !forceCreate) {
                 showMessage('Please review duplicates first. Choose an action below.', 'warning');
                 return;
@@ -867,19 +947,39 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         }
     
         // Messages
+        // NOTE (2026-12-22): error/warning messages (e.g. the duplicate-key
+        // conflict message from store.php) used to auto-hide after a flat
+        // 6s along with success/info messages — too fast for a user to read
+        // an error. Now only success/info auto-dismiss; error/warning stay
+        // visible until the user closes them with the × button.
+        let messageAutoHideTimer = null;
+
+        function dismissMessage() {
+            if (messageAutoHideTimer) {
+                clearTimeout(messageAutoHideTimer);
+                messageAutoHideTimer = null;
+            }
+            document.getElementById('messageContainer').classList.add('hidden');
+        }
+
         function showMessage(message, type) {
             const container = document.getElementById('messageContainer');
             const successDiv = document.getElementById('successMessage');
             const errorDiv = document.getElementById('errorMessage');
             const successText = document.getElementById('successText');
             const errorText = document.getElementById('errorText');
-    
+
+            if (messageAutoHideTimer) {
+                clearTimeout(messageAutoHideTimer);
+                messageAutoHideTimer = null;
+            }
+
             container.classList.remove('hidden');
-    
+
             // Reset styles
             successDiv.className = 'hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative';
             errorDiv.className = 'hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative';
-    
+
             if (type === 'success') {
                 successDiv.classList.remove('hidden');
                 successText.textContent = message;
@@ -895,8 +995,16 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                 successDiv.className = 'bg-blue-100 border border-blue-400 text-blue-700 px-4 py-3 rounded relative';
                 successText.textContent = message;
             }
-    
-            setTimeout(() => { container.classList.add('hidden'); }, 6000);
+
+            // Only success/info auto-dismiss. Error/warning (which includes
+            // the duplicate-key conflict message) stay until the user closes
+            // them manually — those need to actually be read.
+            if (type === 'success' || type === 'info') {
+                messageAutoHideTimer = setTimeout(() => {
+                    container.classList.add('hidden');
+                    messageAutoHideTimer = null;
+                }, 6000);
+            }
         }
     
         // Initialize

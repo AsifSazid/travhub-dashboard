@@ -1,6 +1,45 @@
 <?php
 /**
  * Store Traveler - Creates traveler with file management and duplicate validation
+ *
+ * ── 2026-12-14 changes (Issue Tracker Part 1, items #1, #2, #3 + renewal flow) ──
+ *
+ * #1 Duplicate-check race condition:
+ *    - travelers.passport_no / travelers.nid_no now have DB-level UNIQUE
+ *      indexes (see migration SQL given separately — must be applied by
+ *      hand before this code is deployed).
+ *    - Empty passport_no/nid_no are now stored as NULL, not '' — MySQL's
+ *      UNIQUE index treats multiple NULLs as distinct (so manual-entry
+ *      travelers with no document number don't collide), but would treat
+ *      multiple '' as a collision.
+ *    - The INSERT is now wrapped so a 23000 (duplicate-key) SQLSTATE from
+ *      a race that slipped past the earlier checkForDuplicates() call is
+ *      caught and turned into the same friendly "duplicate" response,
+ *      instead of a raw SQL error.
+ *
+ * #2 sys_id race condition:
+ *    - Traveler sys_id generation now uses generateV2IDs() (sys_id_generator_v2.php),
+ *      which takes a row lock (FOR UPDATE) held for the life of the
+ *      transaction opened below — no longer the old v1 generateIDs().
+ *
+ * #3 Non-atomic create chain:
+ *    - Directory creation → file move → DB insert is now wrapped in a
+ *      single PDO transaction. If the DB insert fails, the transaction
+ *      rolls back AND the local folder / SMB folder created earlier in
+ *      this request are cleaned up, so no orphan folders are left behind
+ *      without a traveler row. (SMB cleanup uses OMV_SMB_Manager's
+ *      existing delete_directory() — unrelated to the separately-tracked,
+ *      on-hold item #0 about that class's shell-escaping.)
+ *
+ * Renewal flow note (2026-12-14): the "same person, new passport number"
+ * renewal case is NOT handled here. There is already a working mechanism
+ * for it in commit-documents.php (updateTravelerColumn() + demoteOldPassport()),
+ * reached from this page via the "এই মানুষটাই — নতুন Passport Upload করো"
+ * button → goToRenewalUpload() → smart-upload.php. That path demotes the
+ * old passport_info entry AND renames the underlying traveler_documents/SMB
+ * files — a second, shallower renewal path here would only have updated
+ * passport_info and would conflict with it. Do not add a parallel renewal
+ * endpoint in this file; extend the existing Smart Upload path instead.
  */
 session_start();
 require '../../server/db_connection.php';
@@ -30,6 +69,12 @@ if (empty($data['full_name'])) {
 
 $forceCreate = $data['force_create'] ?? false;
 
+// Track what this request creates on disk/SMB so it can be cleaned up
+// on failure (#3 — atomic chain).
+$createdServerPath = null;
+$createdCloudPath = null;
+$transactionStarted = false;
+
 try {
     if (!$forceCreate) {
         $duplicateCheck = checkForDuplicates($pdo, $data);
@@ -42,33 +87,45 @@ try {
             exit;
         }
     }
-    
-    // Generate IDs
-    $uuid = generateIDs('travelers');
+
+    // ── Everything from here on (ID generation, folder creation, DB insert)
+    // happens inside one transaction so a mid-chain failure can be rolled
+    // back cleanly (#3). generateV2IDs() below detects $pdo->inTransaction()
+    // and will NOT open a nested transaction — it reuses this one, so the
+    // sys_id lock is held until this transaction commits/rolls back too.
+    $pdo->beginTransaction();
+    $transactionStarted = true;
+
+    // Generate IDs — now via v2 generator (#2), race-safe under this transaction
+    $uuid = generateV2IDs($pdo, 'travelers');
     $metaDataJson = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
-    
+
     // Clean sys_id and name - remove ALL spaces
     $cleanSysId = preg_replace('/\s+/u', '', $uuid['sys_id']);
     $cleanFullName = preg_replace('/\s+/u', '', $data['full_name']);
     $travelerFolderName = $cleanSysId . '_' . $cleanFullName;
-    
+
     $SERVER_CUS_PATH = trim(file_get_contents('../../server-name.txt'));
-    
+
     // Create directories
     $server_traveler_path = makeDir('travelers', $travelerFolderName);
+    $createdServerPath = $server_traveler_path; // remember for cleanup on failure
     $cloud_traveler_path = makeSMBDir("{$SERVER_CUS_PATH}_travelers", $travelerFolderName);
-    
+    if (is_string($cloud_traveler_path) && strpos($cloud_traveler_path, '❌') !== 0) {
+        $createdCloudPath = $cloud_traveler_path; // only remember if creation actually succeeded (see #23)
+    }
+
     // Create subdirectories
     $subDirectories = [
         'all_documents', 'passport_identity', 'personal_documents',
         'professional_documents', 'financial_documents', 'travel_history', 'travel_documents',
         'photos_signature', 'countries_documents', 'nid'
     ];
-    
+
     foreach ($subDirectories as $subDir) {
         $subDirPath = $server_traveler_path . '/' . $subDir;
         makeDir("travelers/{$travelerFolderName}", $subDir);
-        
+
         // Fallback if makeDir fails
         if (!is_dir($subDirPath)) {
             $fullSubPath = '../../travelers/' . $travelerFolderName . '/' . $subDir;
@@ -76,7 +133,7 @@ try {
                 mkdir($fullSubPath, 0777, true);
             }
         }
-        
+
         makeSMBDir($cloud_traveler_path, $subDir);
     }
     
@@ -269,6 +326,12 @@ try {
     $familyInfo = !empty($familyData) ? json_encode($familyData) : null;
 
     // Insert into database
+    // (#1) passport_no/nid_no must be NULL, never '', so the UNIQUE index
+    // doesn't treat two manual-entry travelers with no document number as
+    // duplicates of each other.
+    $passportNoForInsert = ($passportNo !== null && $passportNo !== '') ? $passportNo : null;
+    $nidNoForInsert       = ($nidNo !== null && $nidNo !== '') ? $nidNo : null;
+
     $stmt = $pdo->prepare("
         INSERT INTO travelers (
             uuid, sys_id, name, date_of_birth,
@@ -276,10 +339,10 @@ try {
             smb_path, server_path, meta_data,
             passport_no, nid_no, passport_info, nid_info,
             personal_info, family_info
-        ) 
+        )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
-    
+
     $stmt->execute([
         $uuid['uuid'],
         $cleanSysId,
@@ -292,14 +355,14 @@ try {
         $cloud_traveler_path,
         $server_traveler_path,
         $metaDataJson,
-        $passportNo,
-        $nidNo,
+        $passportNoForInsert,
+        $nidNoForInsert,
         $passportInfo,
         $nidInfo,
         $personalInfo,
         $familyInfo,
     ]);
-    
+
     $travelerId = $pdo->lastInsertId();
 
     // work_sys_id দেওয়া থাকলে automatically link করো
@@ -320,6 +383,12 @@ try {
         }
     }
 
+    // (#3) Everything succeeded — commit the transaction now. Only after
+    // a successful commit do we consider the created folders "real";
+    // before this point, any thrown exception below triggers cleanup.
+    $pdo->commit();
+    $transactionStarted = false;
+
     echo json_encode([
         'success' => true,
         'message' => 'Traveler created successfully',
@@ -328,9 +397,65 @@ try {
         'folder' => $travelerFolderName,
         'initial_document_sys_id' => $initialDocSysId
     ]);
-    
-} catch (Exception $e) {
-    echo json_encode(['success' => false, 'message' => 'Error: ' . $e->getMessage()]);
+
+} catch (Throwable $e) {
+    // (#3) Roll back the DB transaction first, before touching the filesystem/SMB.
+    if ($transactionStarted && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+
+    // (#3) Clean up any folders this request created, so a failed create
+    // doesn't leave orphan directories with no traveler row behind.
+    if ($createdServerPath && is_dir($createdServerPath)) {
+        _storePhpRecursiveRmdir($createdServerPath);
+    }
+    if ($createdCloudPath && class_exists('OMV_SMB_Manager')) {
+        try {
+            $omv = new OMV_SMB_Manager();
+            $omv->delete_directory($createdCloudPath);
+        } catch (Throwable $cleanupErr) {
+            error_log('[store.php] SMB cleanup after failed create threw: ' . $cleanupErr->getMessage());
+        }
+    }
+
+    // (#1) A duplicate-key violation here means another request won the
+    // race between our earlier checkForDuplicates() call and this INSERT.
+    // Surface it as the same friendly "duplicate" response instead of a
+    // raw SQL error.
+    $isDuplicateKeyError = ($e instanceof PDOException) && (string)$e->getCode() === '23000';
+
+    if ($isDuplicateKeyError) {
+        echo json_encode([
+            'success' => false,
+            'message' => 'এই Passport/NID নম্বর দিয়ে এর মধ্যেই একজন traveler তৈরি হয়ে গেছে (সম্ভবত আরেকটা request একইসময়ে create করেছে) — পেজ রিফ্রেশ করে আবার duplicate-check করুন।',
+            'duplicate_key_conflict' => true,
+        ]);
+    } else {
+        echo json_encode(['success' => false, 'message' => 'Error: ' . $e->getMessage()]);
+    }
+}
+
+/**
+ * Recursively delete a local directory (used for #3 rollback cleanup only).
+ */
+function _storePhpRecursiveRmdir(string $dir): void
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    $items = scandir($dir);
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $item;
+        if (is_dir($path)) {
+            _storePhpRecursiveRmdir($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
 }
 
 /**

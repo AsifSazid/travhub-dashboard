@@ -1,16 +1,62 @@
 <?php
 require 'db_connection.php'; // PDO connection
 
+/**
+ * ─── Concurrency note (added 2026-12-14) ─────────────────────
+ * generateIDs()/generateUUID() previously did a plain
+ * SELECT-last-then-increment with no lock — two concurrent requests
+ * for the same tag could compute the same next sys_id (Part 1 item
+ * #2). This now uses the same row-lock approach as
+ * sys_id_generator_v2.php's generateV2IDs(): a tiny shared
+ * `sys_id_locks` table (one row per tag+year), locked with
+ * SELECT ... FOR UPDATE and held until commit. generateIDs() opens
+ * its own transaction unless the caller is already inside one
+ * (checked via $pdo->inTransaction()), in which case the lock is
+ * held until the caller's own transaction commits/rolls back.
+ *
+ * NOTE: as of 2026-12-14, the `travelers` tag has been migrated to
+ * sys_id_generator_v2.php's generateV2IDs() (see store.php) — v1 is
+ * kept locked here only because other modules (clients, vendors,
+ * invoices, etc.) still use it; do not re-migrate travelers back to
+ * v1.
+ * ───────────────────────────────────────────────────────────── */
+
 function generateIDs(string $tag): array
 {
     global $pdo;
-    
-    $sysData = generateUUID($pdo, $tag); // returns ['sys_id' => ...]
+
+    $ownTransaction = !$pdo->inTransaction();
+    if ($ownTransaction) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $sysData = generateUUID($pdo, $tag); // returns the sys_id string
+        if ($ownTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 
     return [
         'uuid'   => uuidV4(), // ✅ pure UUID v4
         'sys_id' => $sysData // ✅ 16 char business readable ID
     ];
+}
+
+function _v1EnsureLockTable(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS sys_id_locks (
+            lock_key VARCHAR(64) PRIMARY KEY,
+            last_block VARCHAR(2) NULL,
+            last_serial VARCHAR(8) NULL
+        ) ENGINE=InnoDB
+    ");
 }
 
 function generateUUID(PDO $pdo, string $tag): string
@@ -94,41 +140,71 @@ function generateUUID(PDO $pdo, string $tag): string
     $company = 'THR';
     $year    = date('y'); // 26
 
-    // 🔹 Last sys_id of CURRENT YEAR only
-    $stmt = $pdo->prepare("
-        SELECT {$column}
-        FROM {$table}
-        WHERE {$column} LIKE :yearPattern
-        ORDER BY id DESC
-        LIMIT 1
-    ");
-    $stmt->execute([
-        ':yearPattern' => "%-{$year}-%"
-    ]);
+    // Row-lock on sys_id_locks (shared with v2's generator, same
+    // lock_key format) — blocks concurrent callers for this tag+year
+    // until this transaction commits/rolls back. See concurrency
+    // note at the top of this file.
+    _v1EnsureLockTable($pdo);
+    $lockKey = "{$tag}:{$year}";
+    $pdo->prepare("INSERT IGNORE INTO sys_id_locks (lock_key) VALUES (?)")->execute([$lockKey]);
+    $lockStmt = $pdo->prepare("SELECT last_block, last_serial FROM sys_id_locks WHERE lock_key = ? FOR UPDATE");
+    $lockStmt->execute([$lockKey]);
+    $lockedRow = $lockStmt->fetch(PDO::FETCH_ASSOC);
 
-    $lastSysId = $stmt->fetchColumn();
-
-    if ($lastSysId) {
-        // THR-CL-26-00K999
-        $parts  = explode('-', $lastSysId);
-        $blockSerial = explode('K', $parts[3]);
-
-        $block  = $blockSerial[0];    // 00K
-        $serial = $blockSerial[1];    // 999
-
+    if ($lockedRow && $lockedRow['last_block'] !== null) {
+        // Fast path: reuse the last-issued block/serial from the lock row.
+        $block  = $lockedRow['last_block'];
+        $serial = $lockedRow['last_serial'];
 
         if ((int)$serial >= 999) {
             $block  = str_pad((int)$block + 1, 2, '0', STR_PAD_LEFT);
-            $serial = '001'; // always string with leading zeros
+            $serial = '001';
         } else {
             $serial = str_pad((int)$serial + 1, 3, '0', STR_PAD_LEFT);
         }
     } else {
-        // 🔹 New year or empty table
-        $block  = '00';
-        $serial = '001';
+        // First call for this tag+year since the lock table was introduced —
+        // fall back to scanning the data table once, same as before.
+        $stmt = $pdo->prepare("
+            SELECT {$column}
+            FROM {$table}
+            WHERE {$column} LIKE :yearPattern
+            ORDER BY id DESC
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':yearPattern' => "%-{$year}-%"
+        ]);
+
+        $lastSysId = $stmt->fetchColumn();
+
+        if ($lastSysId) {
+            // THR-CL-26-00K999
+            $parts  = explode('-', $lastSysId);
+            $blockSerial = explode('K', $parts[3]);
+
+            $block  = $blockSerial[0];    // 00K
+            $serial = $blockSerial[1];    // 999
+
+            if ((int)$serial >= 999) {
+                $block  = str_pad((int)$block + 1, 2, '0', STR_PAD_LEFT);
+                $serial = '001'; // always string with leading zeros
+            } else {
+                $serial = str_pad((int)$serial + 1, 3, '0', STR_PAD_LEFT);
+            }
+        } else {
+            // 🔹 New year or empty table
+            $block  = '00';
+            $serial = '001';
+        }
     }
-    
+
+    // Persist the new last-issued block/serial — still inside the
+    // same lock/transaction, so no one else can read a stale value
+    // until this commits.
+    $pdo->prepare("UPDATE sys_id_locks SET last_block = ?, last_serial = ? WHERE lock_key = ?")
+        ->execute([$block, $serial, $lockKey]);
+
     $sys_id = "{$company}-{$short}-{$year}-{$block}K{$serial}";
 
     return $sys_id;
