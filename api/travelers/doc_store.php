@@ -5,7 +5,8 @@
  * Traveler document upload — SMB only (no local permanent storage).
  * Supports: PDF (→ PNG via Imagick), images, pasted text, info file.
  *
- * SMB path: {SERVER_CUS_PATH}_travelers/{sysId}_{Name}/all_documents/
+ * SMB path: {SERVER_CUS_PATH}_travhub/travelers/{sysId}_{Name}/all_documents/
+ * (2026-12-23: updated from the old flat {SERVER_CUS_PATH}_travelers/... path)
  */
 
 // (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
@@ -43,6 +44,7 @@ function convertPdfToPngsToSmb(string $pdfPath, string $originalName, string $cl
             $page->setImageAlphaChannel(Imagick::ALPHACHANNEL_ACTIVATE);
 
             $pngName  = time() . '_' . $baseName . '_page_' . ($pageNum + 1) . '.png';
+            $pngName  = ensureUniqueSmbFilename($omv, $cloudDocsPath, $pngName); // (#9 fix)
             // Write to system tmp, upload to SMB, delete tmp
             $tmpPng   = sys_get_temp_dir() . '/' . $pngName;
             $page->writeImage($tmpPng);
@@ -68,6 +70,31 @@ function convertPdfToPngsToSmb(string $pdfPath, string $originalName, string $cl
         error_log("PDF Conversion Error: " . $e->getMessage());
         return ['success' => false, 'error' => $e->getMessage()];
     }
+}
+
+// ---------------- FILENAME COLLISION CHECK ----------------
+// (2026-12-23, Issue #9 fix) filenames here were time()-based with only
+// second precision and no collision check — two uploads landing in the
+// same second (or a double-submit/retry) could silently overwrite each
+// other on SMB, same root cause #1 fixed in store.php. Checks the SMB
+// folder's existing contents and appends a short random suffix if the
+// name is already taken.
+function ensureUniqueSmbFilename(OMV_SMB_Manager $omv, string $cloudFolderPath, string $fileName): string {
+    try {
+        $existing = $omv->list_directory($cloudFolderPath);
+        $existingNames = array_map(
+            fn($f) => is_array($f) ? ($f['name'] ?? '') : (string)$f,
+            $existing ?: []
+        );
+        if (in_array($fileName, $existingNames, true)) {
+            $ext  = pathinfo($fileName, PATHINFO_EXTENSION);
+            $stem = pathinfo($fileName, PATHINFO_FILENAME);
+            $fileName = $stem . '_' . substr(bin2hex(random_bytes(3)), 0, 6) . ($ext ? ".{$ext}" : '');
+        }
+    } catch (Throwable $e) {
+        // list_directory ব্যর্থ হলে original নামেই এগোও (fail-open, store.php-এর মতোই)
+    }
+    return $fileName;
 }
 
 // ---------------- SMB FILE UPLOAD ----------------
@@ -108,7 +135,10 @@ $cleanSysId     = preg_replace('/\s+/u', '', $traveler['sys_id']);
 $cleanName      = preg_replace('/\s+/u', '', $traveler['name']);
 $travelerFolder = "{$cleanSysId}_{$cleanName}";
 
-$cloudBasePath = "{$SERVER_CUS_PATH}_travelers/{$travelerFolder}";
+// (2026-12-23, SMB path restructure) matches store.php's #7 fix: new
+// structure is {server}_travhub/travelers/{folder} instead of the old
+// flat {server}_travelers/{folder}.
+$cloudBasePath = "{$SERVER_CUS_PATH}_travhub/travelers/{$travelerFolder}";
 $cloudDocsPath = makeSMBDir($cloudBasePath, 'all_documents');
 $cloudDocsPath = rtrim($cloudDocsPath, '/');
 
@@ -127,6 +157,7 @@ $errors        = [];
 if ($infoFileName && $infoDetails) {
     if (!pathinfo($infoFileName, PATHINFO_EXTENSION)) $infoFileName .= '.txt';
     $safeInfoFileName = time() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $infoFileName);
+    $safeInfoFileName = ensureUniqueSmbFilename(new OMV_SMB_Manager(), $cloudDocsPath, $safeInfoFileName); // (#9 fix)
     $tmpInfo = sys_get_temp_dir() . '/' . $safeInfoFileName;
     file_put_contents($tmpInfo, $infoDetails);
     if (fileSaveInSmb($tmpInfo, $cloudDocsPath, $safeInfoFileName)) {
@@ -159,6 +190,7 @@ if (!empty($_FILES['files']['name'][0])) {
 
         } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'])) {
             $safeName = time() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $name);
+            $safeName = ensureUniqueSmbFilename(new OMV_SMB_Manager(), $cloudDocsPath, $safeName); // (#9 fix)
             if (fileSaveInSmb($tempPath, $cloudDocsPath, $safeName)) {
                 $uploadedFiles[] = $safeName;
             } else {
@@ -174,6 +206,7 @@ if (!empty($_FILES['files']['name'][0])) {
 // Pasted text
 if (!empty($pastedText)) {
     $textFileName = time() . '_pasted_text.txt';
+    $textFileName = ensureUniqueSmbFilename(new OMV_SMB_Manager(), $cloudDocsPath, $textFileName); // (#9 fix)
     $tmpText = sys_get_temp_dir() . '/' . $textFileName;
     file_put_contents($tmpText, $pastedText);
     if (fileSaveInSmb($tmpText, $cloudDocsPath, $textFileName)) {

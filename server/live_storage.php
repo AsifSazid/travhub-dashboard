@@ -21,9 +21,31 @@ if (!class_exists('OMV_SMB_Manager')) {
         }
         
         public function create_folder($folder_name) {
-            $cmd = "smbclient //{$this->host}/{$this->share} -U {$this->user}%{$this->pass} -c 'mkdir \"$folder_name\"' 2>&1";
-            exec($cmd, $output, $return_var);
-            return ($return_var === 0) ? true : "Error: " . implode(" ", $output);
+            // (2026-12-23, SMB path restructure) smbclient's mkdir is NOT
+            // recursive — confirmed on dev server: creating "a/b/c" in one
+            // shot when "a" doesn't exist yet fails with
+            // NT_STATUS_OBJECT_PATH_NOT_FOUND. So we walk the path one
+            // segment at a time and mkdir each level. When a level already
+            // exists, smbclient returns NT_STATUS_OBJECT_NAME_COLLISION
+            // (confirmed on dev server) — we treat that as success and move
+            // on to the next segment. This means callers no longer need to
+            // manually pre-create parent folders (e.g. "admin_travhub").
+            $parts = array_filter(explode('/', trim($folder_name, '/')), fn($p) => $p !== '');
+            $pathSoFar = '';
+
+            foreach ($parts as $part) {
+                $pathSoFar = $pathSoFar === '' ? $part : $pathSoFar . '/' . $part;
+                $cmd = "smbclient //{$this->host}/{$this->share} -U {$this->user}%{$this->pass} -c 'mkdir \"$pathSoFar\"' 2>&1";
+                exec($cmd, $output, $return_var);
+                $outputText = implode(' ', $output);
+
+                if ($return_var !== 0 && stripos($outputText, 'NT_STATUS_OBJECT_NAME_COLLISION') === false) {
+                    return "Error: " . $outputText;
+                }
+                $output = [];
+            }
+
+            return true;
         }
         
         public function paste_file($local_file, $remote_path) {

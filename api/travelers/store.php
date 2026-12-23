@@ -115,10 +115,20 @@ try {
     // Create directories
     $server_traveler_path = makeDir('travelers', $travelerFolderName);
     $createdServerPath = $server_traveler_path; // remember for cleanup on failure
-    $cloud_traveler_path = makeSMBDir("{$SERVER_CUS_PATH}_travelers", $travelerFolderName);
-    if (is_string($cloud_traveler_path) && strpos($cloud_traveler_path, '❌') !== 0) {
-        $createdCloudPath = $cloud_traveler_path; // only remember if creation actually succeeded (see #23)
+    // (2026-12-23, SMB path restructure) new structure: {server}_travhub/travelers/{folder}
+    // instead of the old flat {server}_travelers/{folder}. create_folder() now
+    // creates missing parent segments on its own, so no manual pre-creation needed.
+    $cloud_traveler_path = makeSMBDir("{$SERVER_CUS_PATH}_travhub/travelers", $travelerFolderName);
+    if (!is_string($cloud_traveler_path) || strpos($cloud_traveler_path, '❌') === 0) {
+        // (2026-12-23, Issue #7 fix) SMB folder creation failing used to be
+        // silently tolerated — traveler creation would continue without
+        // cloud storage, still reporting success:true. Now this throws, so
+        // the outer catch (already set up for #3) rolls back the whole
+        // transaction and cleans up anything created so far — atomic,
+        // same model as the DB-insert-failure case.
+        throw new RuntimeException('SMB folder creation failed: ' . (is_string($cloud_traveler_path) ? $cloud_traveler_path : 'unknown error'));
     }
+    $createdCloudPath = $cloud_traveler_path;
 
     // Create subdirectories
     $subDirectories = [
@@ -217,10 +227,21 @@ try {
                         if ($pasteStatus !== false && $pasteStatus !== null && $pasteStatus !== 0) {
                             $movedCloudPath = $cloudTargetPath;
                         } else {
-                            error_log("[store.php] paste_file returned: " . var_export($pasteStatus, true) . " for {$cloudTargetPath}");
+                            // (2026-12-23, Issue #7 fix) used to just error_log and
+                            // continue with success:true — now throws so the whole
+                            // creation is rolled back instead of silently missing
+                            // its cloud copy.
+                            throw new RuntimeException("SMB file copy failed: " . var_export($pasteStatus, true) . " for {$cloudTargetPath}");
                         }
+                    } catch (RuntimeException $e) {
+                        // (2026-12-23, Issue #7 fix) re-throw our own failure above
+                        // so the outer catch handles rollback/cleanup.
+                        throw $e;
                     } catch (Exception $e) {
-                        // SMB copy failed but local copy succeeded
+                        // (2026-12-23, Issue #7 fix) any other unexpected SMB
+                        // exception also now fails the whole creation, instead
+                        // of being silently swallowed.
+                        throw new RuntimeException('SMB copy threw: ' . $e->getMessage());
                     }
                 }
             }
@@ -533,8 +554,13 @@ function insertInitialTravelerDocument(
 
         return $sysId;
     } catch (Throwable $e) {
+        // (2026-12-23, Issue #8 fix) used to swallow this and return null —
+        // traveler creation would still report success:true even though the
+        // initial passport/NID scan document row was never created. Now
+        // re-thrown so the outer catch (same atomic rollback used for #3/#7)
+        // fails the whole creation instead.
         error_log('[store.php] insertInitialTravelerDocument failed: ' . $e->getMessage());
-        return null;
+        throw new RuntimeException('insertInitialTravelerDocument failed: ' . $e->getMessage());
     }
 }
 

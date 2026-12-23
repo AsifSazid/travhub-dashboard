@@ -236,7 +236,12 @@ function processItem(PDO $pdo, array $traveler, array $registry, array $item): a
 
     $now = date('Y-m-d H:i:s');
     $metaData = json_encode([
-        'created_by_date' => ['by' => $_SESSION['employee_id'] ?? 'system', 'date' => $now],
+        // (2026-12-22, Issue #6 fix) 'employee_id' was never set anywhere
+        // (login.php only sets user_id/user_name), so this silently fell back
+        // to 'system' for every single document commit — the real user was
+        // never recorded in the audit trail. Using 'user_name', which login.php
+        // actually sets.
+        'created_by_date' => ['by' => $_SESSION['user_name'] ?? 'system', 'date' => $now],
         'updated_by_date' => [],
     ]);
 

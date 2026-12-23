@@ -34,6 +34,9 @@ require '../../server/uuid_with_system_id_generator.php';
 require '../../server/generate_meta_data.php';
 require '../../server/make-smb-dir.php';
 require_once '../../server/live_storage.php';
+// (2026-12-23, Issue #40 fix) Gemini কল এখন কেন্দ্রীয় server/ai-gemini.php দিয়ে হয় —
+// এই ফাইল আর নিজে plaintext API-key/model ফাইল পড়ে না বা নিজস্ব curl কল করে না।
+require_once '../../server/ai-gemini.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -47,12 +50,6 @@ set_time_limit(600);
 date_default_timezone_set('Asia/Dhaka');
 
 // ---------------- CONFIG ----------------
-$GEMINI_API_KEY = trim(@file_get_contents('../../gemini-apikey.txt'));
-$GEMINI_MODEL = trim(@file_get_contents('../../gemini-model.txt'));
-if (empty($GEMINI_API_KEY)) {
-    echo json_encode(['success' => false, 'message' => 'Gemini API key not configured']);
-    exit;
-}
 $SERVER_CUS_PATH = trim(@file_get_contents('../../server-name.txt'));
 
 // The 9 canonical sub-folders. doc_type MUST resolve to one of these.
@@ -157,7 +154,9 @@ try {
     $cleanSysId = preg_replace('/\s+/u', '', $traveler['sys_id']);
     $cleanName  = preg_replace('/\s+/u', '', $traveler['name']);
     $travelerFolder = "{$cleanSysId}_{$cleanName}";
-    $cloudBase = "{$SERVER_CUS_PATH}_travelers/{$travelerFolder}";
+    // (2026-12-23, Issue #40 fix) store.php-এর #7 fix-এর সাথে পথ মিলিয়ে নেওয়া হলো:
+    // পুরনো flat {server}_travelers/... এর বদলে নতুন {server}_travhub/travelers/...
+    $cloudBase = "{$SERVER_CUS_PATH}_travhub/travelers/{$travelerFolder}";
 
     // =====================================================================
     // STEP 3 — Per-file Gemini loop  (N calls) -> documents rows
@@ -175,7 +174,12 @@ try {
             $totalPages  = $geminiParts['total_pages'];
 
             // One Gemini call: classify + summarize + structured JSON
-            $call = geminiVisionExtract($GEMINI_API_KEY, $geminiParts['parts']);
+            // (2026-12-23, Issue #40 fix) centralized call via server/ai-gemini.php —
+            // model + API key no longer read/hardcoded in this file.
+            $call = geminiVisionCallTracked($geminiParts['parts'], 2048, 0.1);
+            if (!($call['success'] ?? false)) {
+                throw new Exception($call['error'] ?? 'Gemini vision call failed');
+            }
             $docData = $call['json'] ?? [];
 
             // Resolve doc_type to one of the 9 folders
@@ -262,7 +266,7 @@ try {
     $stmt->execute([$batchId]);
     $batchDocs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $combine = combineBatchSummary($GEMINI_API_KEY, $batchDocs);
+    $combine = combineBatchSummary($batchDocs);
     $batchSummary = $combine['summary'];
 
     $batchTotals = [
@@ -304,7 +308,7 @@ try {
         $newTravelerSummary = $batchSummary;          // seed
         $travelerSummaryInfo = ['taken_token' => 0, 'time' => 0];
     } else {
-        $merge = mergeTravelerSummary($GEMINI_API_KEY, $oldSummary, $batchSummary);
+        $merge = mergeTravelerSummary($oldSummary, $batchSummary);
         $newTravelerSummary = $merge['summary'];
         $travelerSummaryInfo = $merge['summary_info'];
     }
@@ -328,6 +332,11 @@ try {
     // STEP 6 — Store files in resolved doc_type folders (SMB only, no local)
     // =====================================================================
     $storageReport = [];
+    // (2026-12-23, Issue #40 fix) store.php-এর #7 fix-এর মতোই silent SMB failure আর
+    // চুপচাপ গেলে চলবে না। তবে এই pipeline per-file fail-safe (approved approach):
+    // একটা file-এর storage fail হলে পুরো batch rollback হবে না (অন্য file-গুলোর DB/AI
+    // কাজ already সম্পন্ন) — বরং সেই file-এর warning response-এ স্পষ্টভাবে দেখানো হবে।
+    $storageWarnings = [];
     foreach ($storedFiles as $sf) {
         $docType = $sf['doc_type'];
 
@@ -335,12 +344,16 @@ try {
         $cloudDir = makeSMBDir($cloudBase, $docType);
         $cloudDir = rtrim($cloudDir, '/');
         $cloudOk  = !str_starts_with($cloudDir, '❌');
+        if (!$cloudOk) {
+            $storageWarnings[] = "SMB folder creation failed for doc_sys_id {$sf['doc_sys_id']} ({$docType}): {$cloudDir}";
+        }
 
         $baseName = sanitizeFilename($sf['suggested'] !== '' ? $sf['suggested'] : pathinfo($sf['orig'], PATHINFO_FILENAME));
+        $omv = $cloudOk ? new OMV_SMB_Manager() : null;
 
         if ($sf['ext'] === 'pdf') {
             // PDF → N PNGs via Imagick, write to sys tmp, upload to SMB, delete tmp
-            $pngs = pdfToPngsToSmb($sf['tmp'], $baseName, $cloudDir, $cloudOk);
+            $pngs = pdfToPngsToSmb($sf['tmp'], $baseName, $cloudDir, $cloudOk, $omv, $storageWarnings, $sf['doc_sys_id']);
             foreach ($pngs as $png) {
                 $storageReport[] = [
                     'doc_sys_id' => $sf['doc_sys_id'],
@@ -350,13 +363,17 @@ try {
                 ];
             }
         } elseif ($sf['ext'] === 'txt') {
-            $finalName = time() . '_' . $baseName . '.txt';
-            if ($cloudOk) fileSaveinSMB($sf['tmp'], $cloudDir, $finalName);
+            $finalName = $cloudOk ? ensureUniqueSmbFilename($omv, $cloudDir, $baseName . '.txt') : ($baseName . '.txt');
+            if ($cloudOk && !fileSaveinSMB($sf['tmp'], $cloudDir, $finalName, $omv)) {
+                $storageWarnings[] = "SMB file copy failed for doc_sys_id {$sf['doc_sys_id']} ({$finalName})";
+            }
             $storageReport[] = ['doc_sys_id' => $sf['doc_sys_id'], 'stored_as' => $finalName, 'doc_type' => $docType, 'page' => 1];
         } else {
             // Image: upload tmp directly to SMB
-            $finalName = time() . '_' . $baseName . '.' . $sf['ext'];
-            if ($cloudOk) fileSaveinSMB($sf['tmp'], $cloudDir, $finalName);
+            $finalName = $cloudOk ? ensureUniqueSmbFilename($omv, $cloudDir, $baseName . '.' . $sf['ext']) : ($baseName . '.' . $sf['ext']);
+            if ($cloudOk && !fileSaveinSMB($sf['tmp'], $cloudDir, $finalName, $omv)) {
+                $storageWarnings[] = "SMB file copy failed for doc_sys_id {$sf['doc_sys_id']} ({$finalName})";
+            }
             $storageReport[] = ['doc_sys_id' => $sf['doc_sys_id'], 'stored_as' => $finalName, 'doc_type' => $docType, 'page' => 1];
         }
     }
@@ -378,7 +395,7 @@ try {
         'traveler_summary'     => $newTravelerSummary,
         'traveler_summary_info'=> $travelerSummaryInfo,
         'gemini_calls'         => count($documentsOut) + 2, // N + 2
-        'warnings'  => array_merge($rejected, $loopErrors),
+        'warnings'  => array_merge($rejected, $loopErrors, $storageWarnings),
     ], JSON_UNESCAPED_UNICODE);
 
 } catch (Exception $e) {
@@ -411,10 +428,10 @@ function sanitizeFilename(string $name): string
     return $name !== '' ? substr($name, 0, 80) : 'document';
 }
 
-/** SMB mirror helper (same shape as doc_store.php::fileSaveinSMB). */
-function fileSaveinSMB(string $localFilePath, string $cloudFolderPath, string $fileName)
+/** SMB mirror helper (same shape as doc_store.php::fileSaveinSMB). Accepts a shared $omv to avoid reconnecting per file. */
+function fileSaveinSMB(string $localFilePath, string $cloudFolderPath, string $fileName, ?OMV_SMB_Manager $omv = null)
 {
-    $omv = new OMV_SMB_Manager();
+    $omv = $omv ?? new OMV_SMB_Manager();
     $destPath = rtrim($cloudFolderPath, '/') . '/' . $fileName;
     $status = $omv->paste_file($localFilePath, $destPath);
     if ($status !== true) {
@@ -425,19 +442,45 @@ function fileSaveinSMB(string $localFilePath, string $cloudFolderPath, string $f
 }
 
 /**
+ * ensureUniqueSmbFilename — (2026-12-23, Issue #40 fix, same pattern as doc_store.php's
+ * Issue #9 fix) time()-based filenames here had only second precision and no collision
+ * check — two files landing in the same second could silently overwrite each other on
+ * SMB. Checks the target folder's existing contents and appends a short random suffix
+ * if the name is already taken. Fails open (keeps original name) if listing fails.
+ */
+function ensureUniqueSmbFilename(OMV_SMB_Manager $omv, string $cloudFolderPath, string $fileName): string
+{
+    try {
+        $existing = $omv->list_directory($cloudFolderPath);
+        $existingNames = array_map(
+            fn($f) => is_array($f) ? ($f['name'] ?? '') : (string)$f,
+            $existing ?: []
+        );
+        if (in_array($fileName, $existingNames, true)) {
+            $ext  = pathinfo($fileName, PATHINFO_EXTENSION);
+            $stem = pathinfo($fileName, PATHINFO_FILENAME);
+            $fileName = $stem . '_' . substr(bin2hex(random_bytes(3)), 0, 6) . ($ext ? ".{$ext}" : '');
+        }
+    } catch (Throwable $e) {
+        // list_directory ব্যর্থ হলে original নামেই এগোও (fail-open, doc_store.php-এর মতোই)
+    }
+    return $fileName;
+}
+
+/**
  * PDF → per-page PNGs at 150 DPI.
  * Writes each page to sys_get_temp_dir(), uploads to SMB, deletes tmp.
  * No permanent local storage.
  * Returns array of ['name' => string, 'page' => int].
  */
-function pdfToPngsToSmb(string $pdfPath, string $baseName, string $cloudDir, bool $cloudOk): array
+function pdfToPngsToSmb(string $pdfPath, string $baseName, string $cloudDir, bool $cloudOk, ?OMV_SMB_Manager $omv, array &$warnings, string $docSysId): array
 {
     $out = [];
     if (!extension_loaded('imagick')) {
         error_log('Imagick not loaded; cannot convert PDF: ' . $pdfPath);
+        $warnings[] = "Imagick not loaded; could not convert PDF for doc_sys_id {$docSysId}";
         return $out;
     }
-    $omv = new OMV_SMB_Manager();
     try {
         $imagick = new Imagick();
         $imagick->setResolution(150, 150);
@@ -445,8 +488,12 @@ function pdfToPngsToSmb(string $pdfPath, string $baseName, string $cloudDir, boo
         foreach ($imagick as $pageNum => $page) {
             $page->setImageFormat('png');
             $page->setImageAlphaChannel(Imagick::ALPHACHANNEL_ACTIVATE);
-            $pngName = time() . '_' . $baseName . '_page_' . ($pageNum + 1) . '.png';
-            $tmpPng  = sys_get_temp_dir() . '/' . $pngName;
+            $pngName = $baseName . '_page_' . ($pageNum + 1) . '.png';
+            // (2026-12-23, Issue #40 fix) collision-check before upload, same as #9's fix
+            if ($cloudOk) {
+                $pngName = ensureUniqueSmbFilename($omv, $cloudDir, $pngName);
+            }
+            $tmpPng  = sys_get_temp_dir() . '/' . uniqid('pg_', true) . '_' . $pngName;
             $page->writeImage($tmpPng);
             if (file_exists($tmpPng)) {
                 if ($cloudOk) {
@@ -454,6 +501,7 @@ function pdfToPngsToSmb(string $pdfPath, string $baseName, string $cloudDir, boo
                     $status = $omv->paste_file($tmpPng, $dest);
                     if ($status !== true) {
                         error_log("SMB PDF page upload failed: $dest :: $status");
+                        $warnings[] = "SMB PDF page upload failed for doc_sys_id {$docSysId}, page " . ($pageNum + 1) . ": {$pngName}";
                     }
                 }
                 @unlink($tmpPng);
@@ -464,6 +512,7 @@ function pdfToPngsToSmb(string $pdfPath, string $baseName, string $cloudDir, boo
         $imagick->destroy();
     } catch (Exception $e) {
         error_log('pdfToPngsToSmb error: ' . $e->getMessage());
+        $warnings[] = "PDF-to-PNG conversion error for doc_sys_id {$docSysId}: " . $e->getMessage();
     }
     return $out;
 }
@@ -564,63 +613,11 @@ PROMPT;
 }
 
 /**
- * Per-file VISION extraction call (Step 3). Mirrors extract-document.php's
- * executeGeminiRequest, but parses the v2 JSON shape and captures token/time.
- * Returns ['json' => array|null, 'raw' => string, 'summary_info' => {taken_token, time}].
+ * Combine all doc_summary into one batch narrative (Step 4). One text call.
+ * (2026-12-23, Issue #40 fix) delegates to the centralized geminiTextCallTracked()
+ * in server/ai-gemini.php instead of a local curl call.
  */
-function geminiVisionExtract(string $apiKey, array $parts): array
-{
-    $model = 'gemini-2.5-flash-lite';
-    $payload = [
-        'contents' => [['parts' => $parts]],
-        'generationConfig' => [
-            'response_mime_type' => 'application/json',
-            'temperature'        => 0.1,
-            'maxOutputTokens'    => 2048,
-        ],
-    ];
-
-    $start = microtime(true);
-    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}");
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode($payload),
-        CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-        CURLOPT_TIMEOUT        => 120,
-    ]);
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    if (curl_errno($ch)) {
-        $err = curl_error($ch);
-        curl_close($ch);
-        throw new Exception('Curl error: ' . $err);
-    }
-    curl_close($ch);
-    $elapsed = round(microtime(true) - $start, 2);
-
-    if ($httpCode !== 200) {
-        $errData = json_decode($response, true);
-        throw new Exception('Gemini API error: ' . ($errData['error']['message'] ?? "HTTP {$httpCode}"));
-    }
-
-    $result = json_decode($response, true);
-    $rawText = $result['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    $takenToken = (int)($result['usageMetadata']['totalTokenCount'] ?? 0);
-
-    $clean = trim(preg_replace('/^```json\s*|\s*```$/m', '', $rawText));
-    $parsed = json_decode($clean, true);
-    if (json_last_error() !== JSON_ERROR_NONE) $parsed = null;
-
-    return [
-        'json'         => $parsed,
-        'raw'          => $rawText,
-        'summary_info' => ['taken_token' => $takenToken, 'time' => $elapsed],
-    ];
-}
-
-/** Combine all doc_summary into one batch narrative (Step 4). One text call. */
-function combineBatchSummary(string $apiKey, array $docs): array
+function combineBatchSummary(array $docs): array
 {
     $blocks = [];
     foreach ($docs as $i => $d) {
@@ -633,72 +630,32 @@ function combineBatchSummary(string $apiKey, array $docs): array
     $prompt = "Merge the following per-document summaries into ONE coherent narrative profile of the "
         . "traveler. Keep concrete facts, resolve overlaps, invent nothing, neutral third person.\n\n"
         . "Return ONLY: { \"summary\": \"...\" }\n\n" . implode("\n\n", $blocks);
-    $call = geminiTextCall($apiKey, $prompt);
+    $call = geminiTextCallTracked($prompt, 2048, 0.2);
+    if (!($call['success'] ?? false)) {
+        throw new Exception($call['error'] ?? 'Gemini batch-summary call failed');
+    }
     $summary = isset($call['json']['summary']) && is_string($call['json']['summary'])
         ? trim($call['json']['summary']) : trim($call['raw'] ?? '');
     return ['summary' => $summary, 'summary_info' => $call['summary_info']];
 }
 
-/** Merge old living summary + batch summary (Step 5). One text call. */
-function mergeTravelerSummary(string $apiKey, string $old, string $batch): array
+/**
+ * Merge old living summary + batch summary (Step 5). One text call.
+ * (2026-12-23, Issue #40 fix) delegates to the centralized geminiTextCallTracked().
+ */
+function mergeTravelerSummary(string $old, string $batch): array
 {
     $prompt = "You maintain an evolving traveler profile. Integrate the NEW information into the "
         . "EXISTING profile: keep what is still true, add what is new, correct what is superseded, "
         . "avoid repetition, invent nothing, neutral third person.\n\n"
         . "Return ONLY: { \"summary\": \"...\" }\n\n"
         . "=== EXISTING PROFILE ===\n{$old}\n\n=== NEW INFORMATION ===\n{$batch}";
-    $call = geminiTextCall($apiKey, $prompt);
+    $call = geminiTextCallTracked($prompt, 2048, 0.2);
+    if (!($call['success'] ?? false)) {
+        throw new Exception($call['error'] ?? 'Gemini traveler-summary-merge call failed');
+    }
     $summary = isset($call['json']['summary']) && is_string($call['json']['summary'])
         ? trim($call['json']['summary']) : trim($call['raw'] ?? '');
     if ($summary === '') $summary = trim($old . "\n\n" . $batch);
     return ['summary' => $summary, 'summary_info' => $call['summary_info']];
-}
-
-/** Text-only Gemini call (used by combine + merge). */
-function geminiTextCall(string $apiKey, string $prompt): array
-{
-    $model = 'gemini-2.5-flash-lite';
-    $payload = [
-        'contents' => [['parts' => [['text' => $prompt]]]],
-        'generationConfig' => [
-            'response_mime_type' => 'application/json',
-            'temperature'        => 0.2,
-            'maxOutputTokens'    => 2048,
-        ],
-    ];
-    $start = microtime(true);
-    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}");
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode($payload),
-        CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-        CURLOPT_TIMEOUT        => 90,
-    ]);
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    if (curl_errno($ch)) {
-        $err = curl_error($ch);
-        curl_close($ch);
-        throw new Exception('Curl error: ' . $err);
-    }
-    curl_close($ch);
-    $elapsed = round(microtime(true) - $start, 2);
-
-    if ($httpCode !== 200) {
-        $errData = json_decode($response, true);
-        throw new Exception('Gemini API error: ' . ($errData['error']['message'] ?? "HTTP {$httpCode}"));
-    }
-    $result = json_decode($response, true);
-    $rawText = $result['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    $takenToken = (int)($result['usageMetadata']['totalTokenCount'] ?? 0);
-    $clean = trim(preg_replace('/^```json\s*|\s*```$/m', '', $rawText));
-    $parsed = json_decode($clean, true);
-    if (json_last_error() !== JSON_ERROR_NONE) $parsed = null;
-
-    return [
-        'json'         => $parsed,
-        'raw'          => $rawText,
-        'summary_info' => ['taken_token' => $takenToken, 'time' => $elapsed],
-    ];
 }

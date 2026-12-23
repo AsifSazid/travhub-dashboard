@@ -23,6 +23,28 @@ function _geminiApiKey(): string {
 }
 
 /**
+ * _geminiModel — কোন Gemini model ব্যবহার হবে তা একটা কেন্দ্রীয় জায়গা থেকে
+ * নির্ধারণ করে (gemini-model.txt), যাতে প্রতিটা caller আলাদাভাবে model
+ * hardcode না করে। ফাইল না থাকলে/খালি থাকলে একটা নিরাপদ default-এ fallback করে।
+ * (2026-12-23, Issue #40 — document_store_v2.php-এর Gemini কল centralize করার অংশ)
+ */
+function _geminiModel(): string {
+    static $model = null;
+    if ($model !== null) return $model;
+    foreach ([
+        __DIR__ . '/../gemini-model.txt',
+        __DIR__ . '/../../gemini-model.txt',
+    ] as $p) {
+        if (file_exists($p)) {
+            $m = trim(file_get_contents($p));
+            if ($m !== '') { $model = $m; return $model; }
+        }
+    }
+    $model = 'gemini-2.5-flash-lite';
+    return $model;
+}
+
+/**
  * geminiCallWithFile — image বা PDF file পাঠিয়ে Gemini থেকে data extract করো
  * @param string $filePath  local file path (temp)
  * @param string $mimeType  image/jpeg, image/png, application/pdf etc
@@ -214,4 +236,137 @@ function geminiJSON(string $system, string $user, int $maxTokens = 1200): array 
     }
 
     return ['success' => true, 'data' => $data];
+}
+
+/**
+ * geminiTextCallTracked — plain-text prompt পাঠিয়ে JSON response নেয়, সাথে
+ * token-count + timing + model-name ট্র্যাক করে ('summary_info')। document_store_v2.php-এর
+ * batch-summary-combine এবং traveler-summary-merge ধাপের জন্য (2026-12-23, Issue #40)।
+ * model centrally _geminiModel() থেকে আসে — কোনো caller আলাদা করে hardcode করে না।
+ * Returns: ['success','json'=>array|null,'raw'=>string,'summary_info'=>{taken_token,time,model}]
+ */
+function geminiTextCallTracked(string $prompt, int $maxTokens = 2048, float $temperature = 0.2): array {
+    $apiKey = _geminiApiKey();
+    if (!$apiKey) {
+        return ['success' => false, 'error' => 'Gemini API key not configured'];
+    }
+    $model = _geminiModel();
+    $url   = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
+
+    $payload = json_encode([
+        'contents' => [['parts' => [['text' => $prompt]]]],
+        'generationConfig' => [
+            'responseMimeType' => 'application/json',
+            'temperature'      => $temperature,
+            'maxOutputTokens'  => $maxTokens,
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+
+    $start = microtime(true);
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $payload,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 90,
+        CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+    ]);
+    $raw  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+    $elapsed = round(microtime(true) - $start, 2);
+
+    if ($err)      return ['success' => false, 'error' => 'cURL: ' . $err];
+    if ($code !== 200) {
+        $b = json_decode($raw, true);
+        return ['success' => false, 'error' => $b['error']['message'] ?? "HTTP {$code}", 'raw' => $raw];
+    }
+
+    $body = json_decode($raw, true);
+    $text = $body['candidates'][0]['content']['parts'][0]['text'] ?? '';
+    $takenToken = (int)($body['usageMetadata']['totalTokenCount'] ?? 0);
+
+    if (trim($text) === '') {
+        $reason = $body['candidates'][0]['finishReason'] ?? 'unknown';
+        return ['success' => false, 'error' => "Empty response (finishReason: {$reason})"];
+    }
+
+    $clean  = trim(preg_replace('/^```json\s*|\s*```$/m', '', $text));
+    $parsed = json_decode($clean, true);
+    if (json_last_error() !== JSON_ERROR_NONE) $parsed = null;
+
+    return [
+        'success'      => true,
+        'json'         => $parsed,
+        'raw'          => trim($text),
+        'summary_info' => ['taken_token' => $takenToken, 'time' => $elapsed, 'model' => $model],
+    ];
+}
+
+/**
+ * geminiVisionCallTracked — একাধিক "parts" (text + inline_data image/PDF-page)
+ * পাঠিয়ে vision-classification JSON নেয়, সাথে token-count + timing + model-name
+ * ট্র্যাক করে। document_store_v2.php-এর per-file extraction ধাপের জন্য
+ * (2026-12-23, Issue #40)। $parts ক্যালারই বানায় (buildGeminiPartsForFile), কারণ
+ * prompt + part সংখ্যা/গঠন file type (txt/image/pdf) ভেদে ভিন্ন।
+ * Returns: ['success','json'=>array|null,'raw'=>string,'summary_info'=>{taken_token,time,model}]
+ */
+function geminiVisionCallTracked(array $parts, int $maxTokens = 2048, float $temperature = 0.1): array {
+    $apiKey = _geminiApiKey();
+    if (!$apiKey) {
+        return ['success' => false, 'error' => 'Gemini API key not configured'];
+    }
+    $model = _geminiModel();
+    $url   = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
+
+    $payload = json_encode([
+        'contents' => [['parts' => $parts]],
+        'generationConfig' => [
+            'responseMimeType' => 'application/json',
+            'temperature'      => $temperature,
+            'maxOutputTokens'  => $maxTokens,
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+
+    $start = microtime(true);
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => $payload,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 120,
+        CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+    ]);
+    $raw  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err  = curl_error($ch);
+    curl_close($ch);
+    $elapsed = round(microtime(true) - $start, 2);
+
+    if ($err)      return ['success' => false, 'error' => 'cURL: ' . $err];
+    if ($code !== 200) {
+        $b = json_decode($raw, true);
+        return ['success' => false, 'error' => $b['error']['message'] ?? "HTTP {$code}", 'raw' => $raw];
+    }
+
+    $body = json_decode($raw, true);
+    $text = $body['candidates'][0]['content']['parts'][0]['text'] ?? '';
+    $takenToken = (int)($body['usageMetadata']['totalTokenCount'] ?? 0);
+
+    if (trim($text) === '') {
+        $reason = $body['candidates'][0]['finishReason'] ?? 'unknown';
+        return ['success' => false, 'error' => "Empty response (finishReason: {$reason})"];
+    }
+
+    $clean  = trim(preg_replace('/^```json\s*|\s*```$/m', '', $text));
+    $parsed = json_decode($clean, true);
+    if (json_last_error() !== JSON_ERROR_NONE) $parsed = null;
+
+    return [
+        'success'      => true,
+        'json'         => $parsed,
+        'raw'          => trim($text),
+        'summary_info' => ['taken_token' => $takenToken, 'time' => $elapsed, 'model' => $model],
+    ];
 }
