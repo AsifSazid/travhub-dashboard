@@ -251,3 +251,38 @@ if (!class_exists('OMV_SMB_Manager')) {
         }
     }
 }
+
+if (!function_exists('ensureUniqueSmbTargetName')) {
+    /**
+     * ensureUniqueSmbTargetName — (2026-12-23, Issue #14/#15 fix) shared helper
+     * for rename-document.php and move-document.php. rename/move এর আগে target
+     * folder-এ ওই নামের file আগে থেকেই আছে কিনা check করে, থাকলে short random
+     * suffix যোগ করে unique নাম বানায় — নাহলে অন্য document-এর file নিঃশব্দে
+     * overwrite হয়ে যেতে পারতো (doc_store.php-এর Issue #9 fix-এর একই pattern)।
+     * Fail-open: list_directory() ব্যর্থ হলে original নামেই এগোয়।
+     * $excludeName দিয়ে current filename বাদ দেওয়া যায় (rename নিজের পুরনো নামকে
+     * collision হিসেবে না ধরতে — যদিও rename এর ক্ষেত্রে target folder same হলেও
+     * old filename সাধারণত আলাদা থাকে, এটা শুধু অতিরিক্ত safety)।
+     */
+    function ensureUniqueSmbTargetName(OMV_SMB_Manager $omv, string $cloudFolderPath, string $fileName, ?string $excludeName = null): string
+    {
+        try {
+            $existing = $omv->list_directory($cloudFolderPath);
+            $existingNames = array_map(
+                fn($f) => is_array($f) ? ($f['name'] ?? '') : (string)$f,
+                $existing ?: []
+            );
+            if ($excludeName !== null) {
+                $existingNames = array_filter($existingNames, fn($n) => $n !== $excludeName);
+            }
+            if (in_array($fileName, $existingNames, true)) {
+                $ext  = pathinfo($fileName, PATHINFO_EXTENSION);
+                $stem = pathinfo($fileName, PATHINFO_FILENAME);
+                $fileName = $stem . '_' . substr(bin2hex(random_bytes(3)), 0, 6) . ($ext ? ".{$ext}" : '');
+            }
+        } catch (Throwable $e) {
+            // list_directory ব্যর্থ হলে original নামেই এগোও (fail-open)
+        }
+        return $fileName;
+    }
+}

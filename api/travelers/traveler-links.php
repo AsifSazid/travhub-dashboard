@@ -43,13 +43,15 @@ try {
         $travelerId = trim($_GET['traveler_id'] ?? '');
         if (!$travelerId) jsonOut(['success' => false, 'message' => 'traveler_id প্রয়োজন']);
 
+        // (2026-12-23, Issue #16 fix) soft-deleted link আর list-এ দেখানো হবে না
         $stmt = $pdo->prepare("
             SELECT tl.sys_id as link_sys_id, tl.traveler_a_id, tl.traveler_b_id, tl.relation_type,
                    ta.name as a_name, tb.name as b_name
             FROM traveler_links tl
             JOIN travelers ta ON ta.sys_id = tl.traveler_a_id
             JOIN travelers tb ON tb.sys_id = tl.traveler_b_id
-            WHERE tl.traveler_a_id = ? OR tl.traveler_b_id = ?
+            WHERE (tl.traveler_a_id = ? OR tl.traveler_b_id = ?)
+              AND (tl.status IS NULL OR tl.status != 'deleted')
             ORDER BY tl.id DESC
         ");
         $stmt->execute([$travelerId, $travelerId]);
@@ -114,10 +116,15 @@ try {
         $chk->execute([$travelerA, $travelerB]);
         if ((int)$chk->fetchColumn() !== 2) jsonOut(['success' => false, 'message' => 'একজন বা দুইজন traveler পাওয়া যায়নি']);
 
-        // ইতিমধ্যে link আছে কিনা (unique key এমনিতেও আটকাবে, কিন্তু readable error দেওয়ার জন্য আগে check)
-        $dup = $pdo->prepare("SELECT sys_id FROM traveler_links WHERE traveler_a_id = ? AND traveler_b_id = ?");
-        $dup->execute([$travelerA, $travelerB]);
-        if ($dup->fetch()) jsonOut(['success' => false, 'message' => 'এই দুইজনের মধ্যে ইতিমধ্যে একটা link আছে']);
+        // ইতিমধ্যে link আছে কিনা — (2026-12-23, Issue #17 fix) আগে শুধু
+        // (traveler_a_id, traveler_b_id) মিলিয়ে দেখা হতো, relation_type বাদ
+        // দিয়ে। ফলে একই দুইজন traveler একসাথে sibling আর spouse দুই ধরনের
+        // relation-এ link হতে পারতো না (দ্বিতীয়টাকে ভুলভাবে duplicate ধরতো)।
+        // এখন relation_type-ও মিলিয়ে দেখা হয়, DB-এর uniq_pair constraint যা
+        // allow করে ঠিক সেটাই এখানে readable error-সহ আগেভাগে check হচ্ছে।
+        $dup = $pdo->prepare("SELECT sys_id FROM traveler_links WHERE traveler_a_id = ? AND traveler_b_id = ? AND relation_type = ? AND (status IS NULL OR status != 'deleted')");
+        $dup->execute([$travelerA, $travelerB, $relation]);
+        if ($dup->fetch()) jsonOut(['success' => false, 'message' => 'এই দুইজনের মধ্যে ইতিমধ্যে এই ধরনের (relation) একটা link আছে']);
 
         $v2 = generateV2IDs($pdo, 'traveler_links');
         $metaDataJson = buildMetaData(null, $_SESSION['user_name'] ?? 'system');
@@ -131,12 +138,47 @@ try {
         jsonOut(['success' => true, 'link_sys_id' => $v2['sys_id']]);
 
     } elseif ($method === 'DELETE') {
-        parse_str(file_get_contents('php://input'), $parsed);
-        $sysId = trim($_GET['sys_id'] ?? $parsed['sys_id'] ?? '');
-        if (!$sysId) jsonOut(['success' => false, 'message' => 'sys_id প্রয়োজন']);
+        // (2026-12-23, Issue #16 fix) আগে কোনো auth/audit/confirmation safeguard
+        // ছাড়াই hard DELETE হতো — একবার link মুছলে কোনো ট্রেস থাকতো না, ফেরত
+        // পাওয়ারও উপায় ছিল না। এখন delete-document.php-এর মতোই: admin-only
+        // (role='0') + reason (কমপক্ষে ৫ অক্ষর) + confirm_sys_id safeguard, এবং
+        // hard DELETE-এর বদলে soft-delete (status='deleted', audit trail সহ)।
+        if (empty($_SESSION['role']) || $_SESSION['role'] != '0') {
+            jsonOut(['success' => false, 'message' => 'এই কাজের জন্য admin অনুমতি প্রয়োজন']);
+        }
 
-        $pdo->prepare("DELETE FROM traveler_links WHERE sys_id = ?")->execute([$sysId]);
-        jsonOut(['success' => true]);
+        parse_str(file_get_contents('php://input'), $parsed);
+        $sysId        = trim($_GET['sys_id'] ?? $parsed['sys_id'] ?? '');
+        $confirmSysId = trim($_GET['confirm_sys_id'] ?? $parsed['confirm_sys_id'] ?? '');
+        $reason       = trim($_GET['reason'] ?? $parsed['reason'] ?? '');
+
+        if (!$sysId) jsonOut(['success' => false, 'message' => 'sys_id প্রয়োজন']);
+        if ($confirmSysId !== $sysId) {
+            jsonOut(['success' => false, 'message' => 'Confirmation mismatch — sys_id মেলেনি, delete বাতিল করা হলো']);
+        }
+        if ($reason === '' || mb_strlen($reason) < 5) {
+            jsonOut(['success' => false, 'message' => 'Delete করার কারণ লিখুন (কমপক্ষে ৫ অক্ষর)']);
+        }
+
+        $stmt = $pdo->prepare("SELECT * FROM traveler_links WHERE sys_id = ? LIMIT 1");
+        $stmt->execute([$sysId]);
+        $link = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$link) jsonOut(['success' => false, 'message' => 'Link পাওয়া যায়নি']);
+        if (($link['status'] ?? null) === 'deleted') {
+            jsonOut(['success' => false, 'message' => 'এই link আগে থেকেই deleted']);
+        }
+
+        $metaData = json_decode($link['meta_data'] ?? '{}', true) ?: [];
+        $metaData['deleted_by_date'] = [
+            'by'     => $_SESSION['user_name'] ?? 'system',
+            'date'   => date('Y-m-d H:i:s'),
+            'reason' => $reason,
+        ];
+
+        $pdo->prepare("UPDATE traveler_links SET status = 'deleted', meta_data = ? WHERE sys_id = ?")
+            ->execute([json_encode($metaData, JSON_UNESCAPED_UNICODE), $sysId]);
+
+        jsonOut(['success' => true, 'message' => 'Link soft-deleted হয়েছে']);
 
     } else {
         jsonOut(['success' => false, 'message' => 'Unsupported method']);

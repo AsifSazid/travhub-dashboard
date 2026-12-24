@@ -37,6 +37,7 @@ require_once '../../server/live_storage.php';
 // (2026-12-23, Issue #40 fix) Gemini কল এখন কেন্দ্রীয় server/ai-gemini.php দিয়ে হয় —
 // এই ফাইল আর নিজে plaintext API-key/model ফাইল পড়ে না বা নিজস্ব curl কল করে না।
 require_once '../../server/ai-gemini.php';
+require_once '../../server/upload_safety.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -108,6 +109,17 @@ try {
             $safe = uniqid('up_', true) . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $name);
             $dest = $tmpDir . $safe;
             if (move_uploaded_file($_FILES['files']['tmp_name'][$k], $dest)) {
+                // (2026-12-23, Issue #21 fix) extension শুধু filename থেকে trust
+                // করা হতো — এখন magic-byte signature দিয়ে content verify করে,
+                // mismatch হলে reject (txt বাদে, যার fixed signature নেই)।
+                if ($ext !== 'txt') {
+                    $contentCheck = verifyFileContentMatchesExtension($dest, $ext);
+                    if (!$contentCheck['ok']) {
+                        @unlink($dest);
+                        $rejected[] = "File verification failed ({$name}): " . ($contentCheck['reason'] ?? 'content/extension mismatch');
+                        continue;
+                    }
+                }
                 $tmpFiles[] = ['path' => $dest, 'orig' => $name, 'ext' => $ext];
             } else {
                 $rejected[] = "Failed to stage: {$name}";
@@ -152,7 +164,9 @@ try {
 
     // Folder roots for this traveler (created lazily per doc_type in Step 6)
     $cleanSysId = preg_replace('/\s+/u', '', $traveler['sys_id']);
-    $cleanName  = preg_replace('/\s+/u', '', $traveler['name']);
+    // (2026-12-23, Issue #24 fix) store.php-এর #24 fix-এর সাথে consistent —
+    // sanitizeForPath() দিয়ে path-এর জন্য নিরাপদ অক্ষর ছাড়া বাকি সব বাদ
+    $cleanName  = sanitizeForPath($traveler['name']);
     $travelerFolder = "{$cleanSysId}_{$cleanName}";
     // (2026-12-23, Issue #40 fix) store.php-এর #7 fix-এর সাথে পথ মিলিয়ে নেওয়া হলো:
     // পুরনো flat {server}_travelers/... এর বদলে নতুন {server}_travhub/travelers/...
@@ -343,7 +357,8 @@ try {
         // SMB folder for this doc_type (no local makeDir)
         $cloudDir = makeSMBDir($cloudBase, $docType);
         $cloudDir = rtrim($cloudDir, '/');
-        $cloudOk  = !str_starts_with($cloudDir, '❌');
+        // (2026-12-23, Issue #23 fix) centralized check — isSmbPathError()
+        $cloudOk  = !isSmbPathError($cloudDir);
         if (!$cloudOk) {
             $storageWarnings[] = "SMB folder creation failed for doc_sys_id {$sf['doc_sys_id']} ({$docType}): {$cloudDir}";
         }

@@ -10,6 +10,7 @@ requireApiLogin();
 require_once '../../server/db_connection.php';
 require_once '../../server/live_storage.php';
 require_once '../../server/make-dir.php';
+require_once '../../server/upload_safety.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -28,6 +29,13 @@ if (!in_array($documentType, ['passport','nid'])) { echo json_encode(['success'=
 $tmpDir = '../../tmp/';
 if (!is_dir($tmpDir)) mkdir($tmpDir, 0777, true);
 
+// (2026-12-23, Issue #18 fix) আগে শুধু catch block-এ unlink হতো — user extract
+// করে কিন্তু "Create Traveler"-এ ক্লিক না করলে (বা পরে commit-documents.php এটা
+// consume করলেও মূল tmp_* ফাইলটা) tmp file কখনো clean হতো না, কোনো TTL/cron ছাড়া।
+// এখন প্রতি request-এ এই ফোল্ডারের ২ ঘণ্টার বেশি পুরনো tmp_* ফাইল clean হয়ে যায়
+// (classify-document.php-এর cleanupExpiredTokens()-এর মতোই age-based pattern)।
+cleanupOldExtractTmpFiles($tmpDir);
+
 $file          = $_FILES['file'];
 $fileExtension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 $allowed       = ['jpg','jpeg','png','webp','pdf'];
@@ -36,6 +44,17 @@ if (!in_array($fileExtension, $allowed)) { echo json_encode(['success'=>false,'m
 $safeFileName = 'tmp_' . uniqid() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $file['name']);
 $tmpFilePath  = $tmpDir . $safeFileName;
 if (!move_uploaded_file($file['tmp_name'], $tmpFilePath)) { echo json_encode(['success'=>false,'message'=>'Failed to save file']); exit; }
+
+// (2026-12-23, Issue #21 fix) আগে শুধু filename extension দেখে file type trust
+// করা হতো, actual content/MIME verify করা হতো না — একটা .exe-কে .jpg বলে নাম
+// দিয়ে আপলোড করলেও সেটা accept হয়ে যেত। এখন magic-byte signature দিয়ে content
+// verify করা হচ্ছে, mismatch হলে reject।
+$contentCheck = verifyFileContentMatchesExtension($tmpFilePath, $fileExtension);
+if (!$contentCheck['ok']) {
+    @unlink($tmpFilePath);
+    echo json_encode(['success'=>false,'message'=>'File verification failed: ' . ($contentCheck['reason'] ?? 'content/extension mismatch')]);
+    exit;
+}
 
 try {
     $result = ($fileExtension === 'pdf')
@@ -54,6 +73,25 @@ try {
     if (file_exists($tmpFilePath)) unlink($tmpFilePath);
     error_log('Extraction Error: ' . $e->getMessage());
     echo json_encode(['success'=>false,'message'=>'Extraction failed: ' . $e->getMessage()]);
+}
+
+// ── Tmp cleanup (Issue #18) ────────────────────────────────────
+/**
+ * extract-document.php এর নিজস্ব tmp_* file গুলো ২ ঘণ্টার বেশি পুরনো হলে delete
+ * করে দেয়। এই ফাইলগুলো commit-documents.php কমপ্লিট হওয়ার আগ পর্যন্ত দরকার হতে
+ * পারে, তাই সাথে সাথে delete করা যায় না — কিন্তু user extract করে কিছুই না
+ * করলে এগুলো চিরকাল পড়ে থাকতো। ২ ঘণ্টা একটা বাস্তবসম্মত upper-bound, কারণ
+ * normal flow-এ extract → review → create এক সেশনেই হয়ে যায়।
+ */
+function cleanupOldExtractTmpFiles(string $tmpDir, int $maxAgeSeconds = 7200): void {
+    $files = @glob(rtrim($tmpDir, '/') . '/tmp_*');
+    if (!$files) return;
+    $now = time();
+    foreach ($files as $f) {
+        if (is_file($f) && ($now - @filemtime($f)) > $maxAgeSeconds) {
+            @unlink($f);
+        }
+    }
 }
 
 // ── MIME detection ────────────────────────────────────────────
@@ -99,9 +137,13 @@ function geminiRequest($key, $model, $parts, $type) {
         'generationConfig'=> ['temperature'=>0.1,'maxOutputTokens'=>8192],
     ], JSON_UNESCAPED_UNICODE);
 
-    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$key}");
+    // (2026-12-23, Issue #20 fix) API key আগে URL query param-এ পাঠানো হতো
+    // (?key=...) — access/error log-এ URL পুরোটা লেখা হতে পারে, তাই key leak
+    // হওয়ার ঝুঁকি ছিল। এখন Gemini-এর নিজস্ব header-based auth (x-goog-api-key)
+    // ব্যবহার হচ্ছে, যেটা সাধারণ log-এ দেখা যায় না।
+    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent");
     curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_POST=>true,
-        CURLOPT_POSTFIELDS=>$payload,CURLOPT_HTTPHEADER=>['Content-Type: application/json'],
+        CURLOPT_POSTFIELDS=>$payload,CURLOPT_HTTPHEADER=>['Content-Type: application/json','x-goog-api-key: '.$key],
         CURLOPT_TIMEOUT=>60]);
     $raw  = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);

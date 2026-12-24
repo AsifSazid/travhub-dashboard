@@ -54,6 +54,13 @@ require '../../server/make-dir.php';
 require '../../server/make-smb-dir.php';
 require_once '../../server/live_storage.php';
 require_once '../../server/sys_id_generator_v2.php';
+// (2026-12-23, Issue #11 fix) শেয়ার্ড duplicate-matching logic — check-duplicate.php-এর
+// সাথে একই, previous_passport_no (confirmed_renewal) ম্যাচ টাইপ সহ।
+require_once '../../server/duplicate_check.php';
+// (2026-12-23, Issue #23 fix) makeSMBDir() fail হলে "❌ ..." error string
+// return করে — isSmbPathError() দিয়ে centrally validate করা হয়, যাতে এই
+// error string ভুলে DB column-এ লেখা না হয়ে যায়।
+require_once '../../server/upload_safety.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -82,7 +89,11 @@ $transactionStarted = false;
 
 try {
     if (!$forceCreate) {
-        $duplicateCheck = checkForDuplicates($pdo, $data);
+        // (2026-12-23, Issue #11 fix) আগে store.php-এর নিজস্ব সরলীকৃত
+        // checkForDuplicates() ব্যবহার হতো (৩ match type, previous_passport_no
+        // ignore করতো) — এখন check-duplicate.php-এর সাথে identical shared
+        // findDuplicateTravelers() ব্যবহার হয় (৪ match type)।
+        $duplicateCheck = findDuplicateTravelers($pdo, $data);
         if ($duplicateCheck['has_duplicates']) {
             echo json_encode([
                 'success' => false,
@@ -107,7 +118,15 @@ try {
 
     // Clean sys_id and name - remove ALL spaces
     $cleanSysId = preg_replace('/\s+/u', '', $uuid['sys_id']);
-    $cleanFullName = preg_replace('/\s+/u', '', $data['full_name']);
+    // (2026-12-23, Issue #24 fix) আগে শুধু whitespace strip হতো — shell
+    // metacharacter বা path-traversal character (../, /, ;, |, &, $, ` ইত্যাদি)
+    // sanitize হতো না, যা এই raw user input (full_name) সরাসরি filesystem/SMB
+    // path-এ ব্যবহার হওয়ার আগে একটা ফাঁক রেখে দিত (#0-কে সম্ভব করে তোলা একই input)।
+    // sanitizeForPath() শুধু English+Bangla letter, digit, underscore রাখে।
+    $cleanFullName = sanitizeForPath($data['full_name']);
+    if ($cleanFullName === '') {
+        throw new RuntimeException('Full name-এ ব্যবহারযোগ্য কোনো অক্ষর নেই (folder name তৈরি করা যায়নি)');
+    }
     $travelerFolderName = $cleanSysId . '_' . $cleanFullName;
 
     $SERVER_CUS_PATH = trim(file_get_contents('../../server-name.txt'));
@@ -119,7 +138,7 @@ try {
     // instead of the old flat {server}_travelers/{folder}. create_folder() now
     // creates missing parent segments on its own, so no manual pre-creation needed.
     $cloud_traveler_path = makeSMBDir("{$SERVER_CUS_PATH}_travhub/travelers", $travelerFolderName);
-    if (!is_string($cloud_traveler_path) || strpos($cloud_traveler_path, '❌') === 0) {
+    if (isSmbPathError($cloud_traveler_path)) {
         // (2026-12-23, Issue #7 fix) SMB folder creation failing used to be
         // silently tolerated — traveler creation would continue without
         // cloud storage, still reporting success:true. Now this throws, so
@@ -564,47 +583,9 @@ function insertInitialTravelerDocument(
     }
 }
 
-function checkForDuplicates($pdo, $data) {
-    $fullName = trim($data['full_name'] ?? '');
-    $documentNumber = trim($data['document_number'] ?? '');
-    $documentType = $data['document_type'] ?? '';
-    $dateOfBirth = trim($data['date_of_birth'] ?? '');
-    
-    $duplicates = [];
-    
-    if (empty($fullName) && empty($documentNumber)) {
-        return ['has_duplicates' => false, 'duplicates' => []];
-    }
-    
-    if (!empty($fullName) && !empty($documentNumber)) {
-        $column = ($documentType === 'passport') ? 'passport_no' : 'nid_no';
-        $stmt = $pdo->prepare("SELECT sys_id, name FROM travelers WHERE name = ? AND {$column} = ?");
-        $stmt->execute([$fullName, $documentNumber]);
-        if ($stmt->fetch()) {
-            $duplicates[] = ['type' => 'name_document_match'];
-        }
-    }
-    
-    if (!empty($fullName) && !empty($documentNumber) && !empty($dateOfBirth)) {
-        $column = ($documentType === 'passport') ? 'passport_no' : 'nid_no';
-        $stmt = $pdo->prepare("SELECT sys_id, name FROM travelers WHERE name = ? AND {$column} = ? AND date_of_birth = ?");
-        $stmt->execute([$fullName, $documentNumber, $dateOfBirth]);
-        if ($stmt->fetch()) {
-            $duplicates[] = ['type' => 'full_match'];
-        }
-    }
-    
-    if (!empty($fullName) && !empty($dateOfBirth)) {
-        $stmt = $pdo->prepare("SELECT sys_id, name FROM travelers WHERE name = ? AND date_of_birth = ?");
-        $stmt->execute([$fullName, $dateOfBirth]);
-        if ($stmt->fetch()) {
-            $duplicates[] = ['type' => 'name_dob_match'];
-        }
-    }
-    
-    return [
-        'has_duplicates' => !empty($duplicates),
-        'duplicates' => $duplicates
-    ];
-}
+// (2026-12-23, Issue #11 fix) এই ফাইলের নিজস্ব checkForDuplicates() সরিয়ে ফেলা
+// হয়েছে — এখন server/duplicate_check.php-এর findDuplicateTravelers() ব্যবহার
+// হয় (উপরে দেখো), যেটা check-duplicate.php-ও ব্যবহার করে। এর ফলে
+// previous_passport_no (confirmed_renewal) match type এখন store.php-এও কাজ করে,
+// যা আগে এখানে ignore হতো।
 ?>

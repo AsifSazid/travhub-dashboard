@@ -68,30 +68,31 @@ try {
         $updates[] = 'email = ?';
         $params[]  = $body['email'];
     }
+    // (2026-12-23, Issue #22 fix) আগে এই ৩ জায়গায় $pdo->query(... $pdo->quote($sysId) ...)
+    // ব্যবহার হতো — technically safe (quote() দিয়ে escape করা হতো বলে), কিন্তু
+    // placeholder-ভিত্তিক prepared statement-এর style থেকে inconsistent এবং
+    // ঝুঁকিপূর্ণ pattern (ভবিষ্যতে কেউ quote() বাদ দিয়ে দিলে SQL injection হয়ে
+    // যাবে)। এখন বাকি ফাইলের মতোই placeholder দিয়ে prepared statement।
     if (!empty($body['personal_info'])) {
-        // Merge with existing
-        $existing = json_decode(
-            $pdo->query("SELECT personal_info FROM travelers WHERE sys_id = " . $pdo->quote($sysId))->fetchColumn() ?? '{}',
-            true
-        ) ?: [];
+        $stmt = $pdo->prepare("SELECT personal_info FROM travelers WHERE sys_id = ?");
+        $stmt->execute([$sysId]);
+        $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
         $merged = array_merge($existing, json_decode($body['personal_info'], true) ?: []);
         $updates[] = 'personal_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);
     }
     if (!empty($body['family_info'])) {
-        $existing = json_decode(
-            $pdo->query("SELECT family_info FROM travelers WHERE sys_id = " . $pdo->quote($sysId))->fetchColumn() ?? '{}',
-            true
-        ) ?: [];
+        $stmt = $pdo->prepare("SELECT family_info FROM travelers WHERE sys_id = ?");
+        $stmt->execute([$sysId]);
+        $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
         $merged = array_merge($existing, json_decode($body['family_info'], true) ?: []);
         $updates[] = 'family_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);
     }
     if (!empty($body['employment_info'])) {
-        $existing = json_decode(
-            $pdo->query("SELECT employment_info FROM travelers WHERE sys_id = " . $pdo->quote($sysId))->fetchColumn() ?? '{}',
-            true
-        ) ?: [];
+        $stmt = $pdo->prepare("SELECT employment_info FROM travelers WHERE sys_id = ?");
+        $stmt->execute([$sysId]);
+        $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
         $merged = array_merge($existing, json_decode($body['employment_info'], true) ?: []);
         $updates[] = 'employment_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);

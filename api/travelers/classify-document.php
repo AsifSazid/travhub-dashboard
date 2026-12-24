@@ -7,6 +7,7 @@ require_once '../../server/api_bootstrap.php';
 // (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
 requireApiLogin();
 require_once '../../server/db_connection.php';
+require_once '../../server/upload_safety.php';
 date_default_timezone_set('Asia/Dhaka');
 
 ini_set('memory_limit', '512M');
@@ -17,6 +18,12 @@ $GEMINI_MODEL   = trim(@file_get_contents('../../gemini-model.txt')) ?: 'gemini-
 
 const ALLOWED_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
 const MAX_BYTES    = 100 * 1024 * 1024;
+// (2026-12-24, Issue #27 fix) আগে PDF split-এ কোনো page-count cap ছিল না —
+// store.php/extract-document.php-এর (min($n,3)) মতো কোনো limit ছাড়াই একটা
+// বড়/malicious PDF 120s time-limit আর 512M memory-limit দুটোই exhaust করতে
+// পারতো। classify আসলে document বাছাই/organize করার জন্য তাই extract-এর চেয়ে
+// বেশি page লাগতে পারে, কিন্তু unlimited না।
+const MAX_PDF_PAGES = 50;
 
 // Dynamic from doc_type_registry — always in sync with UI
 function loadValidDocTypes(PDO $pdo): array {
@@ -62,9 +69,16 @@ function handleSplit(): never
 
     if (!in_array($ext, ALLOWED_EXTS, true)) jsonError('Unsupported file type');
     if ($fileSize > MAX_BYTES) jsonError('File too large');
+    // (2026-12-23, Issue #21 fix) আগে শুধু extension দেখেই accept হতো — এখন
+    // magic-byte দিয়ে content verify, mismatch হলে reject।
+    $contentCheck = verifyFileContentMatchesExtension($tmpSrc, $ext);
+    if (!$contentCheck['ok']) jsonError('File verification failed: ' . ($contentCheck['reason'] ?? 'content/extension mismatch'));
 
     if ($ext !== 'pdf') {
         $pageToken = stageSingleImage($tmpSrc, $ext, $origName, $fileSize);
+        // (2026-12-23, Issue #19 fix) এই early-return path-এও cleanup দরকার
+        global $pdo;
+        cleanupExpiredTokens($pdo);
         echo json_encode([
             'success'    => true,
             'type'       => 'image',
@@ -87,6 +101,14 @@ function handleSplit(): never
     $imagick->readImage($pdfPath);
     $totalPages = $imagick->getNumberImages();
 
+    if ($totalPages > MAX_PDF_PAGES) {
+        $imagick->clear();
+        $imagick->destroy();
+        @unlink($pdfPath);
+        @rmdir($batchDir);
+        jsonError("PDF-এ {$totalPages}টা page আছে, সর্বোচ্চ " . MAX_PDF_PAGES . "টা page সাপোর্ট করা হয়");
+    }
+
     $pageTokens = [];
     for ($i = 0; $i < $totalPages; $i++) {
         $imagick->setIteratorIndex($i);
@@ -102,6 +124,12 @@ function handleSplit(): never
     }
     $imagick->clear();
     $imagick->destroy();
+
+    // (2026-12-23, Issue #19 fix) split-only call-এও cleanup চালানো হচ্ছে, কারণ
+    // orphan batch-folder শুধু classify হলেই cleanup হতো আগে — split করে কখনো
+    // classify না করা user-দের folder আগে কখনো touch হতো না।
+    global $pdo;
+    cleanupExpiredTokens($pdo);
 
     echo json_encode([
         'success'    => true,
@@ -144,6 +172,9 @@ function handleClassify(): never
         $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
         if (!in_array($ext, ALLOWED_EXTS, true)) jsonError('Unsupported file type');
         if ($fileSize > MAX_BYTES) jsonError('File too large');
+        // (2026-12-23, Issue #21 fix) content verify, extension-only trust না
+        $contentCheck = verifyFileContentMatchesExtension($file['tmp_name'], $ext);
+        if (!$contentCheck['ok']) jsonError('File verification failed: ' . ($contentCheck['reason'] ?? 'content/extension mismatch'));
 
         $mimeMap = ['jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','webp'=>'image/webp'];
         $mime    = $mimeMap[$ext] ?? 'image/jpeg';
@@ -264,14 +295,16 @@ function callGemini(string $apiKey, string $model, string $b64, string $mime, st
     $lastError   = '';
 
     for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}");
+        // (2026-12-23, Issue #20 fix) API key আগে URL query param-এ পাঠানো হতো,
+        // access/error log-এ leak হওয়ার ঝুঁকি ছিল — এখন header-based auth।
+        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent");
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $payload,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT        => 20,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'x-goog-api-key: ' . $apiKey],
         ]);
         $raw  = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -441,12 +474,20 @@ function sanitizeDocType(string $t): string
     return in_array($t, $VALID_DOC_TYPES, true) ? $t : 'other';
 }
 
-function formatDateForDb(string $raw): string
+// (2026-12-24, Issue #28 fix) আগে অচেনা format পেলে নিঃশব্দে '' return করতো —
+// caller-এর কাছে এটা "তারিখ ছিল না" আর "তারিখ ছিল কিন্তু format বোঝা যায়নি"
+// দুটোকেই একই রকম দেখাতো, যেটা passport renewal/historical-upload detection-কে
+// নিঃশব্দে ভুল পথে নিয়ে যেতে পারতো। এখন parse-ব্যর্থ হলে caller জানতে পারে।
+function formatDateForDb(string $raw, ?array &$parseFailed = null): string
 {
+    $parseFailed = false;
     $raw = trim($raw);
     if (!$raw) return '';
     if (preg_match('/^(\d{2})-(\d{2})-(\d{4})$/', $raw, $m)) return "{$m[3]}-{$m[2]}-{$m[1]}";
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw)) return $raw;
+    // অচেনা format — '' return করার আগে log করে দেওয়া হচ্ছে, যাতে silent না থাকে
+    error_log("classify-document.php: formatDateForDb() unrecognized date format: '{$raw}'");
+    $parseFailed = true;
     return '';
 }
 
@@ -455,8 +496,25 @@ function sanitizeStem(string $name): string
     return substr(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', strtolower($name)), '_'), 0, 80);
 }
 
+// (2026-12-24, Issue #26 fix) আগে cleanupExpiredTokens() প্রতিটা classify
+// request-এ (handleSplit() x2 + handleClassify()) চলতো — এতে ২টা DB query
+// (SELECT + DELETE) আর একটা filesystem glob/scan প্রতি request-এ যোগ হতো,
+// latency বাড়তো এবং concurrent request-এ একই file নিয়ে বৃথা race হতো। প্রকৃত
+// cron বসানো ছাড়াই এটা কমাতে একটা lightweight rate-limit: শেষ সফল cleanup-এর
+// পর কমপক্ষে ৫ মিনিট (CLEANUP_MIN_INTERVAL) না পেরোলে আবার চালানো হয় না।
+const CLEANUP_MIN_INTERVAL = 300; // seconds
+
 function cleanupExpiredTokens(PDO $pdo): void
 {
+    $markerFile = rtrim(sys_get_temp_dir(), '/') . '/travhub_classify_cleanup.marker';
+    $lastRun = @filemtime($markerFile) ?: 0;
+    if ((time() - $lastRun) < CLEANUP_MIN_INTERVAL) {
+        return; // সম্প্রতি cleanup হয়েছে, এখন skip
+    }
+    // marker আগে touch করা হচ্ছে যাতে একই মুহূর্তে আসা concurrent request দুটোই
+    // cleanup না চালায় (perfect lock না, কিন্তু race window অনেক ছোট করে দেয়)।
+    @touch($markerFile);
+
     try {
         $stmt = $pdo->query("SELECT tmp_path FROM classify_tokens WHERE expires_at < NOW()");
         foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $path) {
@@ -466,6 +524,30 @@ function cleanupExpiredTokens(PDO $pdo): void
         }
         $pdo->exec("DELETE FROM classify_tokens WHERE expires_at < NOW()");
     } catch (Throwable $e) {}
+
+    // (2026-12-23, Issue #19 fix) handleSplit()/stageSingleImage() এ staged হওয়া
+    // file গুলো classify_tokens row-এ তখনই track হয় যখন ওই page আসলে classify
+    // (handleClassify()) হয়। user যদি একটা PDF split করে কিছু/সব page classify
+    // না করেই ছেড়ে দেয় (ব্রাউজ করে বাদ দেয়), সেই batch-folder কোনো DB row-এ
+    // কখনো রেকর্ডই হয় না — উপরের query সেগুলোকে ছুঁতে পারে না। এখন এখানে
+    // travhub_classify/ এর নিচে ২ ঘণ্টার বেশি পুরনো যেকোনো batch-folder (mtime
+    // ভিত্তিক) সরাসরি scan করে delete করা হচ্ছে, DB row-নির্ভর না হয়ে।
+    $batchRoot = rtrim(sys_get_temp_dir(), '/') . '/travhub_classify';
+    $dirs = @glob($batchRoot . '/*', GLOB_ONLYDIR);
+    if (!$dirs) return;
+    $now = time();
+    $maxAgeSeconds = 7200;
+    foreach ($dirs as $dir) {
+        // dir এর নিজের mtime না, ভিতরের সবচেয়ে নতুন file-এর mtime দেখা ভালো —
+        // কিন্তু simplicity এর জন্য dir mtime-ই যথেষ্ট, কারণ এই dir এ write হওয়ার
+        // পর আর কিছু touch হয় না (write-once staging folder)।
+        if (($now - @filemtime($dir)) > $maxAgeSeconds) {
+            foreach (glob($dir . '/*') ?: [] as $f) {
+                if (is_file($f)) @unlink($f);
+            }
+            @rmdir($dir);
+        }
+    }
 }
 
 function jsonError(string $msg): never

@@ -80,31 +80,66 @@ try {
         jsonOut(['success' => false, 'message' => 'SMB সংযোগ উপলব্ধ নেই']);
     }
 
+    // (2026-12-23, Issue #13 fix) path pattern consistency — #7/#9/#40-এর সাথে মিলিয়ে
     $SERVER_CUS_PATH = trim(@file_get_contents(__DIR__ . '/../../server-name.txt') ?? 'dev');
     $cleanSysId = preg_replace('/\s+/u', '', $doc['traveler_sys_id']);
     $cleanName  = preg_replace('/\s+/u', '', $doc['traveler_name']);
-    $oldBase    = "{$SERVER_CUS_PATH}_travelers/{$cleanSysId}_{$cleanName}/{$doc['smb_folder']}";
-    $newBase    = "{$SERVER_CUS_PATH}_travelers/{$cleanSysId}_{$cleanName}/{$newSmbFolder}";
+    $oldBase    = "{$SERVER_CUS_PATH}_travhub/travelers/{$cleanSysId}_{$cleanName}/{$doc['smb_folder']}";
+    $newBase    = "{$SERVER_CUS_PATH}_travhub/travelers/{$cleanSysId}_{$cleanName}/{$newSmbFolder}";
 
     $omv = new OMV_SMB_Manager();
 
     // নতুন folder না থাকলে বানাও
     try { $omv->create_folder($newBase); } catch (Throwable $e) {}
 
-    foreach ($pages as $page) {
+    // (2026-12-23, Issue #13 fix) আগে পুরো loop শেষে একবারে DB আপডেট হতো —
+    // মাঝপথে একটা page move fail করলে আগের page(গুলো) SMB-তে move হয়ে যেত
+    // কিন্তু DB-র smb_folder তখনও পুরনো folder-ই দেখাতো (mismatch, broken link)।
+    // এখন প্রতিটা page move হওয়ার সাথে সাথে pages[] এ নতুন path track করা হয়,
+    // এবং শেষে DB-তে smb_folder + pages (actual moved filenames সহ) একসাথে
+    // sync হয় — partial move হলেও response-এ কতটা হয়েছে স্পষ্ট জানানো হয়।
+    $updatedPages = $pages;
+    $movedCount = 0;
+    $failedFile = null;
+
+    foreach ($pages as $i => $page) {
         $filename = $page['filename'] ?? '';
         if (!$filename) {
             jsonOut(['success' => false, 'message' => 'একটা page-এর filename তথ্য নেই, move বাতিল']);
         }
+        // (2026-12-23, Issue #15 fix) collision check — নতুন folder-এ একই নামের
+        // file আগে থেকেই থাকলে overwrite হয়ে যেতে পারতো আগে
+        $targetFilename = ensureUniqueSmbTargetName($omv, $newBase, $filename);
         $oldPath = "{$oldBase}/{$filename}";
-        $newPath = "{$newBase}/{$filename}";
+        $newPath = "{$newBase}/{$targetFilename}";
 
         if (!$omv->move_item($oldPath, $newPath)) {
-            // partial move এড়াতে না পারলেও অন্তত জানিয়ে দেওয়া — যা সরানো হয়ে
-            // গেছে সেটা আর ফেরানো যাচ্ছে না এই মুহূর্তে
             error_log("[move-document] Partial move failure for {$sysId} at file {$filename}");
-            jsonOut(['success' => false, 'message' => "SMB move ব্যর্থ হয়েছে ({$filename}) — কিছু file সরে থাকতে পারে, Documents tab রিফ্রেশ করে চেক করুন"]);
+            $failedFile = $filename;
+            break; // এর বেশি এগোচ্ছি না; যা পর্যন্ত হয়েছে DB-তে sync করে রিপোর্ট করবো
         }
+
+        $page['filename'] = $targetFilename;
+        $updatedPages[$i] = $page;
+        $movedCount++;
+    }
+
+    if ($movedCount > 0) {
+        // যতটুকু আসলে move হয়েছে, সেই pages[] DB-তে লিখে রাখি — partial হলেও
+        // smb_folder আপডেট করবো না (নিচে দেখো) যতক্ষণ না সব file সফল হয়, কারণ
+        // smb_folder একটাই কলাম, আংশিক move অবস্থায় সেটা বদলালে বাকি না-সরা
+        // file-গুলোর filename DB-তে ভুল folder-এর সাথে যুক্ত হয়ে যাবে।
+        $pdo->prepare("UPDATE traveler_documents SET pages = ? WHERE sys_id = ?")
+            ->execute([json_encode($updatedPages, JSON_UNESCAPED_UNICODE), $sysId]);
+    }
+
+    if ($failedFile !== null) {
+        jsonOut([
+            'success'      => false,
+            'message'      => "SMB move ব্যর্থ হয়েছে ({$failedFile}) — {$movedCount}/" . count($pages) . " file move হয়েছে এবং DB-তে sync করা আছে (filename বদলেছে যদি collision ছিল), বাকিগুলো পুরনো folder-এই আছে। সম্পূর্ণ move না হওয়া পর্যন্ত smb_folder বদলানো হয়নি — Documents tab রিফ্রেশ করে চেক করুন",
+            'moved_count'  => $movedCount,
+            'total_pages'  => count($pages),
+        ]);
     }
 
     $pdo->prepare("UPDATE traveler_documents SET smb_folder = ? WHERE sys_id = ?")

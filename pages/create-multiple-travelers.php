@@ -173,8 +173,8 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
                     data: { full_name: '', date_of_birth: '', document_number: '' },
                     extra: { phone: '', email: '', present_address: '', father_name: '', mother_name: '', emergency_contact: '' },
                     file_path: null, full_extracted_data: null,
-                    duplicates: null, force_create: false, created_traveler_id: null,
-                    errorMsg: '',
+                    duplicates: null, crossCardDuplicates: null, force_create: false, created_traveler_id: null,
+                    errorMsg: '', errorStage: null,
                 });
                 addedCount++;
             });
@@ -261,10 +261,20 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
                         <div class="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded text-xs mb-2">
                             <i class="fas fa-exclamation-circle mr-1"></i>${esc(c.errorMsg || 'Extraction failed')}
                         </div>
-                        <button type="button" onclick="extractCard('${c.id}')"
-                            class="w-full bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700">
-                            <i class="fas fa-rotate mr-2"></i>আবার চেষ্টা করুন
-                        </button>
+                        ${c.errorStage === 'create' ? `
+                            <!-- (Issue #37) create-failure retry — extraction data এখনো
+                            আছে, তাই আবার extractCard() কল করে সেটা মুছে ফেলার দরকার নেই,
+                            সরাসরি createCard() আবার চেষ্টা করে -->
+                            <button type="button" onclick="createCard('${c.id}', ${c.force_create ? 'true' : 'false'})"
+                                class="w-full bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-emerald-700">
+                                <i class="fas fa-rotate mr-2"></i>আবার Create চেষ্টা করুন
+                            </button>
+                        ` : `
+                            <button type="button" onclick="extractCard('${c.id}')"
+                                class="w-full bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700">
+                                <i class="fas fa-rotate mr-2"></i>আবার চেষ্টা করুন
+                            </button>
+                        `}
                     ` : ''}
 
                     ${['extracted','duplicate','created'].includes(c.status) ? `
@@ -290,11 +300,21 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
                                 </div>
                             </div>
 
+                            ${c.status === 'duplicate' && c.crossCardDuplicates && c.crossCardDuplicates.length ? `
+                                <div class="bg-orange-50 border border-orange-200 rounded p-2.5 text-xs text-orange-800">
+                                    <i class="fas fa-copy mr-1"></i>এই batch-এরই অন্য card-এর সাথে মিলে গেছে (DB-তে এখনো save হয়নি):
+                                    ${c.crossCardDuplicates.map(d => esc(d.name || '') + ' (' + esc(d.document_number || '') + ')').join(', ')}
+                                </div>
+                            ` : ''}
+
                             ${c.status === 'duplicate' && c.duplicates && c.duplicates.length ? `
                                 <div class="bg-yellow-50 border border-yellow-200 rounded p-2.5 text-xs text-yellow-800">
                                     <i class="fas fa-triangle-exclamation mr-1"></i>সম্ভাব্য duplicate পাওয়া গেছে:
                                     ${c.duplicates.map(d => esc(d.name || '') + ' (' + esc(d.document_number || '') + ')').join(', ')}
                                 </div>
+                            ` : ''}
+
+                            ${c.status === 'duplicate' ? `
                                 <button type="button" onclick="createCard('${c.id}', true)"
                                     class="w-full bg-yellow-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-yellow-700">
                                     <i class="fas fa-triangle-exclamation mr-2"></i>তবুও Create করুন
@@ -336,6 +356,10 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
             if (!c) return;
             c.data[field] = value;
             // Don't re-render on every keystroke (would steal focus) — just keep state in sync.
+            // (Issue #36) নাম/document_number/DOB বদলালে cross-card duplicate
+            // অবস্থা বদলে যেতে পারে (নতুন মিল তৈরি হতে পারে, বা পুরনো মিল আর
+            // নাও থাকতে পারে) — কিন্তু re-render এখানে করা হচ্ছে না (focus হারাবে),
+            // তাই createCard() submit-এর ঠিক আগে আবার taaja করে চেক করা হয়।
         }
 
         // ── Extract: one card ────────────────────────────────────────
@@ -364,11 +388,13 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
                     checkCardDuplicate(id); // fire-and-forget, same as create-traveler.php's auto-check
                 } else {
                     c.status = 'error';
+                    c.errorStage = 'extract';
                     c.errorMsg = result.message || 'Extraction failed';
                     renderCards();
                 }
             } catch (e) {
                 c.status = 'error';
+                c.errorStage = 'extract';
                 c.errorMsg = 'Network error: ' + e.message;
                 renderCards();
             }
@@ -385,11 +411,66 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
         // (clean, no duplicate flag) are included; a 'duplicate' card still
         // needs its own explicit override click, same as the single-card
         // flow, so bulk-create deliberately skips those.
+        //
+        // (2026-12-24, Issue #37 fix) এখানে কোনো আলাদা "bulk create" backend
+        // endpoint নেই — প্রতিটা card independently store.php কল করে, এবং
+        // store.php নিজেই atomic (Issue #3 fix)। তাই একটা card fail করলে
+        // অন্য card-এর তৈরি হওয়া traveler rollback হওয়ার দরকার নেই (প্রতিটা
+        // স্বতন্ত্র সফল সৃষ্টি)। আসল gap ছিল: loop শেষে কোনো summary না থাকায়
+        // user বুঝতে পারতো না ঠিক কতগুলো সফল/ব্যর্থ হলো, বা কোনগুলো আবার retry
+        // করতে হবে — "orphan" বলতে বোঝানো হচ্ছিল এটাই (কিছু তৈরি, কিছু না,
+        // visibility ছাড়া)। এখন batch শেষে একটা স্পষ্ট succeeded/failed summary
+        // toast দেখানো হয়, এবং fail হওয়া card-গুলো 'error' status-এ ফিরে গিয়ে
+        // নিজের retry বাটন দেখায় (extractCard()-এর error-state মতোই)।
         async function createAllExtracted() {
             const ids = CARDS.filter(c => c.status === 'extracted').map(c => c.id);
+            let succeeded = 0;
+            let failed = 0;
             for (const id of ids) {
+                const before = findCard(id);
                 await createCard(id); // sequential — mirrors extractAllPending()
+                const after = findCard(id);
+                if (after && after.status === 'created') succeeded++;
+                else failed++;
             }
+            if (ids.length > 1 || failed > 0) {
+                if (failed === 0) {
+                    showToast(`সবগুলো (${succeeded}টা) traveler সফলভাবে তৈরি হয়েছে।`, 'success');
+                } else {
+                    showToast(`${succeeded}টা তৈরি হয়েছে, ${failed}টা ব্যর্থ হয়েছে — ব্যর্থ card-গুলোতে retry বাটন দেখুন।`, 'warning');
+                }
+            }
+        }
+
+        // (2026-12-24, Issue #36 fix) আগে প্রতিটা card শুধু DB-র বিপরীতে
+        // duplicate check করতো — একই batch-এর অন্য card (যেগুলো এখনো DB-তে
+        // save হয়নি) একে অপরের duplicate ধরতে পারতো না। একই ব্যক্তির
+        // passport + NID দুইটা আলাদা card-এ upload করলে কোনোটাতেই duplicate
+        // flag উঠতো না, কারণ create মুহূর্তেই দুটো card আলাদা traveler হয়ে
+        // সেভ হয়ে যেত। এখন DB-check এর আগে/পাশাপাশি in-memory CARDS array-এর
+        // অন্য card-গুলোর সাথেও (নিজেকে বাদ দিয়ে) নাম+document_number অথবা
+        // নাম+DOB মিলিয়ে দেখা হয় — মিললে ওই card-কেও 'duplicate' status আর
+        // একটা স্পষ্ট ব্যাচ-লেভেল cross-match ব্যাজ দেখানো হয়।
+        function findCrossCardDuplicates(id) {
+            const c = findCard(id);
+            if (!c) return [];
+            const fullName = (c.data.full_name || '').trim().toUpperCase();
+            const documentNumber = (c.data.document_number || '').trim();
+            const dateOfBirth = (c.data.date_of_birth || '').trim();
+            if (!fullName) return [];
+
+            return CARDS.filter(other => {
+                if (other.id === id) return false;
+                if (!['extracted', 'duplicate', 'created'].includes(other.status)) return false;
+                const otherName = (other.data.full_name || '').trim().toUpperCase();
+                if (!otherName || otherName !== fullName) return false;
+                const otherDoc = (other.data.document_number || '').trim();
+                const otherDob = (other.data.date_of_birth || '').trim();
+                // নাম মিললে, সাথে document_number অথবা date_of_birth-ও মিলতে হবে
+                // (শুধু নাম মেলা অনেক সময় false-positive দেয়, একই নামের দুইজন মানুষ হতে পারে)
+                return (documentNumber && otherDoc && documentNumber === otherDoc)
+                    || (dateOfBirth && otherDob && dateOfBirth === otherDob);
+            });
         }
 
         // ── Duplicate check: one card (simplified — a compact warning
@@ -401,6 +482,16 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
             const fullName = (c.data.full_name || '').trim();
             const documentNumber = (c.data.document_number || '').trim();
             const dateOfBirth = (c.data.date_of_birth || '').trim();
+
+            // Cross-card check (Issue #36) — একই batch-এর অন্য card-এর
+            // বিপরীতে, এখনো DB-তে save হয়নি এমন duplicate-ও ধরা পড়বে।
+            const crossDupes = findCrossCardDuplicates(id);
+            if (crossDupes.length) {
+                c.crossCardDuplicates = crossDupes.map(d => ({ id: d.id, name: d.data.full_name, document_number: d.data.document_number }));
+                c.status = 'duplicate';
+                renderCards();
+            }
+
             if (!fullName && !documentNumber && !dateOfBirth) return;
 
             try {
@@ -442,6 +533,19 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
 
             if (!c.data.full_name) { showToast('Full name লাগবে।', 'error'); return; }
 
+            // (2026-12-24, Issue #36 fix) submit-এর ঠিক আগে একবার আরো taaja
+            // cross-card check — field edit হওয়ার পর নতুন মিল তৈরি হয়ে থাকতে
+            // পারে যা শেষ render-এর সময় ধরা পড়েনি। forceCreate না থাকলে এখানেই
+            // আটকে দেওয়া হয়, ব্যবহারকারীকে স্পষ্ট দেখিয়ে।
+            const freshCrossDupes = findCrossCardDuplicates(id);
+            if (freshCrossDupes.length && !forceCreate) {
+                c.crossCardDuplicates = freshCrossDupes.map(d => ({ id: d.id, name: d.data.full_name, document_number: d.data.document_number }));
+                c.status = 'duplicate';
+                renderCards();
+                showToast('এই batch-এরই অন্য card-এর সাথে মিলে গেছে — "তবুও Create করুন" চাপুন বা তথ্য ঠিক করুন।', 'warning');
+                return;
+            }
+
             const btn = document.getElementById('createBtn_' + id);
             if (btn) { btn.disabled = true; btn.innerHTML = '<div class="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block mr-2"></div>Creating…'; }
 
@@ -468,12 +572,25 @@ $checkDuplicateApi     = $ip_port . "api/travelers/check-duplicate.php";
                     showToast((c.data.full_name) + ' তৈরি হয়ে গেছে।', 'success');
                     renderCards();
                 } else {
-                    showToast(result.message || 'Create failed', 'error');
-                    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-user-plus mr-2"></i>Create Traveler'; }
+                    // (2026-12-24, Issue #37 fix) আগে শুধু button re-enable হতো,
+                    // card-এর status 'extracted'-ই থেকে যেত — bulk run-এর পর কোন
+                    // card আসলে fail করেছে বোঝার কোনো visible marker ছিল না।
+                    // এখন 'error' status-এ যায়, retry বাটন দেখায় (extractCard()-এর
+                    // error-state-এর মতোই), আর errorMsg-ও সংরক্ষিত থাকে।
+                    c.status = 'error';
+                    c.errorStage = 'create';
+                    c.force_create = !!forceCreate;
+                    c.errorMsg = result.message || 'Create failed';
+                    showToast((c.data.full_name || 'Traveler') + ': ' + c.errorMsg, 'error');
+                    renderCards();
                 }
             } catch (e) {
-                showToast('Network error: ' + e.message, 'error');
-                if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-user-plus mr-2"></i>Create Traveler'; }
+                c.status = 'error';
+                c.errorStage = 'create';
+                c.force_create = !!forceCreate;
+                c.errorMsg = 'Network error: ' + e.message;
+                showToast((c.data.full_name || 'Traveler') + ': ' + c.errorMsg, 'error');
+                renderCards();
             }
         }
 

@@ -72,16 +72,25 @@ try {
         jsonOut(['success' => false, 'message' => 'SMB সংযোগ উপলব্ধ নেই']);
     }
 
+    // (2026-12-23, Issue #13 fix) path pattern consistency — #7/#9/#40-এর সাথে মিলিয়ে
     $SERVER_CUS_PATH = trim(@file_get_contents(__DIR__ . '/../../server-name.txt') ?? 'dev');
     $cleanSysId = preg_replace('/\s+/u', '', $doc['traveler_sys_id']);
     $cleanName  = preg_replace('/\s+/u', '', $doc['traveler_name']);
-    $smbBase    = "{$SERVER_CUS_PATH}_travelers/{$cleanSysId}_{$cleanName}/{$doc['smb_folder']}";
+    $smbBase    = "{$SERVER_CUS_PATH}_travhub/travelers/{$cleanSysId}_{$cleanName}/{$doc['smb_folder']}";
 
     $omv = new OMV_SMB_Manager();
-    $updatedPages = [];
     $multiPage = count($pages) > 1;
 
-    foreach ($pages as $page) {
+    // (2026-12-23, Issue #13 fix) আগে পুরো loop শেষে একসাথে DB আপডেট হতো —
+    // মাঝপথে কোনো page rename fail করলে আগের page(গুলো) SMB-তে rename হয়ে
+    // যেত কিন্তু DB-তে কখনো reflect হতো না (DB/SMB mismatch, broken link)।
+    // এখন প্রতিটা page SMB-তে rename হওয়ার সাথে সাথেই DB row আপডেট হয়, তাই
+    // মাঝপথে থেমে গেলেও DB ঠিক ততটুকুই দেখায় যতটুকু আসলে SMB-তে হয়েছে।
+    $updatedPages = $pages; // শুরুতে original pages, প্রতি সফল page-এ overwrite হবে
+    $succeededCount = 0;
+    $failedPage = null;
+
+    foreach ($pages as $i => $page) {
         $oldFilename = $page['filename'] ?? '';
         if (!$oldFilename) {
             jsonOut(['success' => false, 'message' => 'একটা page-এর filename তথ্য নেই, rename বাতিল']);
@@ -89,26 +98,42 @@ try {
         $ext = strtolower(pathinfo($oldFilename, PATHINFO_EXTENSION)) ?: 'jpg';
         $pageNo = $page['page_no'] ?? 1;
         $newFilename = $newStem . ($multiPage ? "_p{$pageNo}" : '') . ".{$ext}";
+        // (2026-12-23, Issue #14 fix) collision check — একই নতুন filename অন্য
+        // কোনো document-এর existing file-কে overwrite করে ফেলতে পারতো আগে
+        $newFilename = ensureUniqueSmbTargetName($omv, $smbBase, $newFilename, $oldFilename);
 
         $oldPath = "{$smbBase}/{$oldFilename}";
         $newPath = "{$smbBase}/{$newFilename}";
 
         if (!$omv->rename_item($oldPath, $newPath)) {
-            // partial rename এড়াতে — যা এ পর্যন্ত rename হয়ে গেছে সেটা আর ফেরানো
-            // যাচ্ছে না, তাই error log করে ইউজারকে জানানো হচ্ছে DB sync ব্যাহত হয়েছে
             error_log("[rename-document] Partial rename failure for {$sysId} at page {$pageNo}");
-            jsonOut(['success' => false, 'message' => "SMB rename ব্যর্থ হয়েছে ({$oldFilename}) — কিছু page rename হয়ে থাকতে পারে, Documents tab রিফ্রেশ করে চেক করুন"]);
+            $failedPage = ['page_no' => $pageNo, 'filename' => $oldFilename];
+            break; // এই page-এর পর আর এগোচ্ছি না; যা পর্যন্ত হয়েছে তা DB-তে sync করে রিপোর্ট করবো
         }
 
         $page['filename'] = $newFilename;
-        $updatedPages[] = $page;
+        $updatedPages[$i] = $page;
+        $succeededCount++;
+
+        // প্রতিটা সফল page-এর পরপরই DB sync — partial failure হলেও DB কখনো
+        // SMB-এর চেয়ে এগিয়ে/পিছিয়ে থাকবে না
+        $pdo->prepare("UPDATE traveler_documents SET pages = ? WHERE sys_id = ?")
+            ->execute([json_encode($updatedPages, JSON_UNESCAPED_UNICODE), $sysId]);
     }
 
-    $pdo->prepare("
-        UPDATE traveler_documents
-        SET suggested_filename_stem = ?, pages = ?
-        WHERE sys_id = ?
-    ")->execute([$newStem, json_encode($updatedPages, JSON_UNESCAPED_UNICODE), $sysId]);
+    if ($failedPage !== null) {
+        jsonOut([
+            'success'          => false,
+            'message'          => "SMB rename ব্যর্থ হয়েছে ({$failedPage['filename']}) — {$succeededCount}/" . count($pages) . " page rename হয়েছে এবং DB-তে sync করা আছে, বাকিগুলো পুরনো নামেই আছে। suggested_filename_stem এখনো আপডেট হয়নি যতক্ষণ না সব page সফল হয়।",
+            'succeeded_count'  => $succeededCount,
+            'total_pages'      => count($pages),
+            'new_filenames'    => array_column($updatedPages, 'filename'),
+        ]);
+    }
+
+    // সব page সফল হলেই suggested_filename_stem আপডেট হয় (pages তো প্রতি ধাপেই sync হয়ে গেছে)
+    $pdo->prepare("UPDATE traveler_documents SET suggested_filename_stem = ? WHERE sys_id = ?")
+        ->execute([$newStem, $sysId]);
 
     jsonOut(['success' => true, 'message' => 'Rename সফল হয়েছে', 'new_filenames' => array_column($updatedPages, 'filename')]);
 

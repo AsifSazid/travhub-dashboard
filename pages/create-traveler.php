@@ -161,6 +161,41 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                                             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
                                             placeholder="Name & Phone">
                                     </div>
+                                    <!-- (2026-12-24, Issue #31 fix) Upload mode আগে gender, blood
+                                    group, permanent address, spouse নিতেই পারতো না — backend
+                                    (personal_info/family_info) সাপোর্ট করলেও এই ৪টা field শুধু
+                                    Manual Entry mode-এ ছিল। এখন Upload mode-এও আছে। -->
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">Permanent Address</label>
+                                        <textarea id="permanentAddressExtract" rows="2"
+                                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 resize-none"
+                                            placeholder="House, Road, Area, City"></textarea>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">Spouse Name <span class="text-gray-400 text-xs">(if married)</span></label>
+                                        <input type="text" id="spouseNameExtract"
+                                            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                                            placeholder="Spouse's full name">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">Gender</label>
+                                        <select id="genderExtract" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                            <option value="">Select</option>
+                                            <option value="male">Male</option>
+                                            <option value="female">Female</option>
+                                            <option value="other">Other</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">Blood Group</label>
+                                        <select id="bloodGroupExtract" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                            <option value="">Select</option>
+                                            <option>A+</option><option>A-</option>
+                                            <option>B+</option><option>B-</option>
+                                            <option>AB+</option><option>AB-</option>
+                                            <option>O+</option><option>O-</option>
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
                             <div id="extractionError" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
@@ -353,13 +388,21 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                 </div>
 
                 <!-- Messages -->
-                <div id="messageContainer" class="hidden mt-4">
+                <!-- (2026-12-24, Issue #35 fix) আগে warning-এর নিজস্ব div ছিল না
+                — errorMessage div-ই class পরিবর্তন করে ধার করা হতো, ফলে
+                একইসাথে error আর warning আসলে একটা আরেকটাকে overwrite করে ফেলতো।
+                এখন warningMessage একটা আলাদা, dedicated div। -->
+                <div id="messageContainer" class="hidden mt-4 space-y-2">
                     <div id="successMessage" class="hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative">
                         <span id="successText"></span>
                     </div>
+                    <div id="warningMessage" class="hidden bg-yellow-100 border border-yellow-400 text-yellow-700 px-4 py-3 rounded relative">
+                        <span id="warningText"></span>
+                        <button type="button" onclick="dismissMessage('warning')" class="absolute top-2 right-2 text-lg leading-none opacity-70 hover:opacity-100" aria-label="Close">&times;</button>
+                    </div>
                     <div id="errorMessage" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative">
                         <span id="errorText"></span>
-                        <button type="button" onclick="dismissMessage()" class="absolute top-2 right-2 text-lg leading-none opacity-70 hover:opacity-100" aria-label="Close">&times;</button>
+                        <button type="button" onclick="dismissMessage('error')" class="absolute top-2 right-2 text-lg leading-none opacity-70 hover:opacity-100" aria-label="Close">&times;</button>
                     </div>
                 </div>
             </div>
@@ -848,7 +891,17 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                 showMessage('Please review duplicates first. Choose an action below.', 'warning');
                 return;
             }
-    
+
+            // (2026-12-24, Issue #33 fix) আগে শুধু full_name থাকলেই Create চলে
+            // যেত — Upload mode-এ file upload করা থাকলেও extraction শেষ না
+            // হওয়া বা fail হওয়া অবস্থায়ও (full_name manually বসিয়ে দিলে) submit
+            // করা যেত। এখন Upload mode-এ: একটা file upload করা থাকলে, সেটার
+            // extraction সফলভাবে শেষ না হওয়া পর্যন্ত Create ব্লক থাকবে।
+            if (currentMode === 'upload' && uploadedFile && !isExtractionDone) {
+                showMessage('আগে "Extract Information" বাটনে ক্লিক করে document extract করুন, তারপর Create করুন।', 'warning');
+                return;
+            }
+
             const fullName = document.getElementById('fullName').value.trim();
             const dateOfBirth = document.getElementById('dateOfBirth').value.trim();
             const documentNumber = document.getElementById('documentNumber').value.trim();
@@ -864,17 +917,28 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
             btn.innerHTML = '<div class="animate-spin rounded-full h-5 w-5 border-b-2 border-white inline-block mr-2"></div>Creating...';
     
             // Extra fields — mode অনুযায়ী নাও
+            // (2026-12-24, Issue #34 note) Upload mode আর Manual Entry mode
+            // দুটোই DOM-এ একসাথে থাকে (শুধু CSS দিয়ে hidden) — তাই "mode"
+            // আসলে শুধু কোন set of input-id পড়া হবে সেটাই ঠিক করে, কোনো mode-ই
+            // অন্য mode-এর hidden field-এর ওপর নির্ভর করে না (প্রতিটার নিজস্ব
+            // id আছে: xExtract বনাম x)। resolveField() helper দিয়ে এই id-bySuffix
+            // resolution-টা একটা জায়গায় explicit করে দেওয়া হলো, যাতে ভবিষ্যতে
+            // markup পরিবর্তন হলে এই mapping miss হওয়ার ঝুঁকি কম থাকে।
             const isUpload = currentMode === 'upload';
-            const phone           = (isUpload ? document.getElementById('phoneExtract') : document.getElementById('phone'))?.value.trim();
-            const email           = (isUpload ? document.getElementById('emailExtract') : document.getElementById('email'))?.value.trim();
-            const presentAddress  = (isUpload ? document.getElementById('presentAddressExtract') : document.getElementById('presentAddress'))?.value.trim();
-            const permanentAddress= isUpload ? '' : (document.getElementById('permanentAddress')?.value.trim() || '');
-            const fatherName      = (isUpload ? document.getElementById('fatherNameExtract') : document.getElementById('fatherName'))?.value.trim();
-            const motherName      = (isUpload ? document.getElementById('motherNameExtract') : document.getElementById('motherName'))?.value.trim();
-            const spouseName      = isUpload ? '' : (document.getElementById('spouseName')?.value.trim() || '');
-            const emergencyContact= (isUpload ? document.getElementById('emergencyContactExtract') : document.getElementById('emergencyContact'))?.value.trim();
-            const gender          = isUpload ? '' : (document.getElementById('gender')?.value || '');
-            const bloodGroup      = isUpload ? '' : (document.getElementById('bloodGroup')?.value || '');
+            function resolveField(baseId) {
+                const el = document.getElementById(isUpload ? (baseId + 'Extract') : baseId);
+                return el ? el.value.trim() : '';
+            }
+            const phone            = resolveField('phone');
+            const email             = resolveField('email');
+            const presentAddress    = resolveField('presentAddress');
+            const permanentAddress  = resolveField('permanentAddress');
+            const fatherName        = resolveField('fatherName');
+            const motherName        = resolveField('motherName');
+            const spouseName        = resolveField('spouseName');
+            const emergencyContact  = resolveField('emergencyContact');
+            const gender            = resolveField('gender');
+            const bloodGroup        = resolveField('bloodGroup');
 
             const travelerData = {
                 full_name: fullName.toUpperCase(),
@@ -929,11 +993,40 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         }
     
         // Reset form
+        // (2026-12-24, Issue #32 fix) আগে শুধু fullName/dateOfBirth/documentNumber
+        // clear হতো — document-type radio (uploadDocType/manualDocType) এবং সব
+        // extra field (phone, email, address, gender, blood group, family info,
+        // emergency contact — উভয় mode-এর id, Extract-suffix সহ) আগের ভরা
+        // অবস্থাতেই থেকে যেত। এখন সব text/textarea/select input (fullName,
+        // dateOfBirth, documentNumber বাদে, যেগুলো নিচে mode-ভিত্তিক ভাবে
+        // handle হয়) আর document-type radio দুটোই default-এ reset হয়।
         function resetForm() {
             if (confirm('Are you sure you want to reset the form? All data will be lost.')) {
-                document.getElementById('fullName').value = '';
-                document.getElementById('dateOfBirth').value = '';
-                document.getElementById('documentNumber').value = '';
+                const textFieldIds = [
+                    'fullName', 'dateOfBirth', 'documentNumber', 'previousPassportNo',
+                    'phone', 'email', 'presentAddress', 'permanentAddress',
+                    'fatherName', 'motherName', 'spouseName', 'emergencyContact',
+                    'phoneExtract', 'emailExtract', 'presentAddressExtract', 'permanentAddressExtract',
+                    'fatherNameExtract', 'motherNameExtract', 'spouseNameExtract', 'emergencyContactExtract',
+                ];
+                textFieldIds.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
+                const selectFieldIds = ['gender', 'bloodGroup', 'genderExtract', 'bloodGroupExtract'];
+                selectFieldIds.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
+
+                // Document-type radio দুটো group-ই (upload ও manual) প্রথম
+                // option (passport)-এ ফিরিয়ে দেওয়া হচ্ছে
+                const uploadPassportRadio = document.querySelector('input[name="uploadDocType"][value="passport"]');
+                if (uploadPassportRadio) uploadPassportRadio.checked = true;
+                const manualPassportRadio = document.querySelector('input[name="manualDocType"][value="passport"]');
+                if (manualPassportRadio) manualPassportRadio.checked = true;
+                onDocumentTypeChange();
+
                 removeFile();
                 extractedData = null;
                 fullExtractedData = null;
@@ -952,58 +1045,54 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         // 6s along with success/info messages — too fast for a user to read
         // an error. Now only success/info auto-dismiss; error/warning stay
         // visible until the user closes them with the × button.
-        let messageAutoHideTimer = null;
+        // (2026-12-24, Issue #35 fix) warning আগে errorMessage div পুনর্ব্যবহার
+        // করতো (class বদলে) — এখন success/warning/error/info প্রতিটার নিজস্ব
+        // div ও নিজস্ব auto-hide timer, তাই একসাথে একাধিক message এলেও একটা
+        // আরেকটাকে overwrite/hide করে না।
+        const messageAutoHideTimers = { success: null, info: null };
 
-        function dismissMessage() {
-            if (messageAutoHideTimer) {
-                clearTimeout(messageAutoHideTimer);
-                messageAutoHideTimer = null;
-            }
-            document.getElementById('messageContainer').classList.add('hidden');
+        function dismissMessage(type) {
+            const divId = type === 'warning' ? 'warningMessage' : 'errorMessage';
+            document.getElementById(divId).classList.add('hidden');
         }
 
         function showMessage(message, type) {
             const container = document.getElementById('messageContainer');
-            const successDiv = document.getElementById('successMessage');
-            const errorDiv = document.getElementById('errorMessage');
-            const successText = document.getElementById('successText');
-            const errorText = document.getElementById('errorText');
-
-            if (messageAutoHideTimer) {
-                clearTimeout(messageAutoHideTimer);
-                messageAutoHideTimer = null;
-            }
-
             container.classList.remove('hidden');
 
-            // Reset styles
-            successDiv.className = 'hidden bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative';
-            errorDiv.className = 'hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative';
+            const divByType = {
+                success: 'successMessage',
+                info:    'infoMessage', // reuses successDiv-style via class override below if not present
+                warning: 'warningMessage',
+                error:   'errorMessage',
+            };
+            const textByType = {
+                success: 'successText',
+                info:    'successText',
+                warning: 'warningText',
+                error:   'errorText',
+            };
 
-            if (type === 'success') {
-                successDiv.classList.remove('hidden');
-                successText.textContent = message;
-            } else if (type === 'error') {
-                errorDiv.classList.remove('hidden');
-                errorText.textContent = message;
-            } else if (type === 'warning') {
-                errorDiv.classList.remove('hidden');
-                errorDiv.className = 'bg-yellow-100 border border-yellow-400 text-yellow-700 px-4 py-3 rounded relative';
-                errorText.textContent = message;
-            } else if (type === 'info') {
-                successDiv.classList.remove('hidden');
-                successDiv.className = 'bg-blue-100 border border-blue-400 text-blue-700 px-4 py-3 rounded relative';
-                successText.textContent = message;
-            }
-
-            // Only success/info auto-dismiss. Error/warning (which includes
-            // the duplicate-key conflict message) stay until the user closes
-            // them manually — those need to actually be read.
             if (type === 'success' || type === 'info') {
-                messageAutoHideTimer = setTimeout(() => {
-                    container.classList.add('hidden');
-                    messageAutoHideTimer = null;
+                const div = document.getElementById('successMessage');
+                const text = document.getElementById('successText');
+                div.className = (type === 'info')
+                    ? 'bg-blue-100 border border-blue-400 text-blue-700 px-4 py-3 rounded relative'
+                    : 'bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative';
+                text.textContent = message;
+                div.classList.remove('hidden');
+
+                if (messageAutoHideTimers[type]) clearTimeout(messageAutoHideTimers[type]);
+                messageAutoHideTimers[type] = setTimeout(() => {
+                    div.classList.add('hidden');
+                    messageAutoHideTimers[type] = null;
                 }, 6000);
+            } else if (type === 'warning') {
+                document.getElementById('warningText').textContent = message;
+                document.getElementById('warningMessage').classList.remove('hidden');
+            } else if (type === 'error') {
+                document.getElementById('errorText').textContent = message;
+                document.getElementById('errorMessage').classList.remove('hidden');
             }
         }
     
