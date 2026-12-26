@@ -166,7 +166,11 @@ $updateApi = $ip_port . "api/travelers/update.php";
         <div class="bg-gradient-to-r from-blue-700 to-purple-700 rounded-lg p-5 text-white shadow-lg">
             <div class="flex items-center justify-between">
                 <div>
-                    <h3 class="text-2xl font-bold tracking-wide"><?php echo htmlspecialchars($traveler['name']); ?></h3>
+                    <!-- (2026-12-26, Bug B fix) id added so st-informations.php can live-update
+                         this header right after a Full Name save, without a page reload — both
+                         tabs live in the same DOM (show-travelers.php includes both and just
+                         toggles CSS visibility, see switchTab()). -->
+                    <h3 id="traveler-header-name" class="text-2xl font-bold tracking-wide"><?php echo htmlspecialchars($traveler['name']); ?></h3>
                     <div class="flex items-center gap-4 mt-3 text-sm flex-wrap">
                         <div class="bg-white/20 backdrop-blur-sm rounded-lg px-3 py-2 hover:bg-white/30 transition-all cursor-pointer group relative" 
                              onclick="copyToClipboard(this, '<?php echo htmlspecialchars($traveler['passport_no'] ?? ''); ?>')"
@@ -698,7 +702,11 @@ async function regenerateTravelerSummary() {
     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Regenerating...';
 
     try {
-        const res = await fetch('/api/travelers/regenerate-summary.php', {
+        /* (2026-12-26, dev-404 fix) same root-absolute hardcoding bug as the
+           other tab files — this page already has $ip_port in scope (used
+           above for UPDATE_API), so prefix this one too instead of assuming
+           the app is hosted at the server root. */
+        const res = await fetch(<?= json_encode($ip_port ?? '') ?> + 'api/travelers/regenerate-summary.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -873,6 +881,54 @@ async function regenerateTravelerSummary() {
         await doUpdate('nid_info', data, field);
     }
 
+    // (2026-12-26, Details<->Information sync project) write a plain
+    // {field_key: value} map (e.g. {passport_number: 'A123', sex: 'M'}) into
+    // this tab's OWN data-pp-field / data-nid-field editable-field widgets —
+    // used when an Information-tab save comes back with details_tab_sync
+    // data, so edits made over there reflect here without a reload. Updates
+    // both the display span and the (possibly currently-open) edit input.
+    function applyFieldSyncToDOM(selectorAttr, fieldMap) {
+        if (!fieldMap) return;
+        Object.keys(fieldMap).forEach(key => {
+            const value = fieldMap[key];
+            if (value === undefined || value === null) return;
+            const widget = document.querySelector(`[${selectorAttr}="${key}"]`);
+            if (!widget) return;
+            const displaySpan = widget.querySelector('.field-display .field-value');
+            if (displaySpan) {
+                displaySpan.textContent = value !== '' ? value : '-';
+                displaySpan.classList.remove('text-gray-400', 'italic');
+            }
+            const inputEl = widget.querySelector(`[data-pp-value="${key}"], [data-nid-value="${key}"]`);
+            if (inputEl) inputEl.value = value;
+        });
+    }
+
+    // (2026-12-26, Details<->Information sync project) public entry point
+    // the Information tab's save path calls (see st-informations.php's
+    // saveSectionToDB) with the fields it just saved, translated into this
+    // tab's own field-key names (see server/info_merge.php's
+    // syncWizardKeysToPassportFields/syncWizardKeysToNidFields on the PHP
+    // side, or familyInfoToFlatNames for family_info). Updates this tab's
+    // DOM live, no reload needed — mirrors Bug B's header-sync approach.
+    window.applyDetailsTabFieldSync = function (category, fieldMap) {
+        if (!fieldMap) return;
+        if (category === 'passport_info') {
+            applyFieldSyncToDOM('data-pp-field', fieldMap);
+            if (fieldMap.full_name) {
+                const headerEl = document.getElementById('traveler-header-name');
+                if (headerEl) headerEl.textContent = fieldMap.full_name;
+            }
+        } else if (category === 'nid_info') {
+            applyFieldSyncToDOM('data-nid-field', fieldMap);
+        } else if (category === 'family_info') {
+            // familyInfoToFlatNames() returns father_name/mother_name/spouse_name
+            // — these live on the PASSPORT card's data-pp-field widgets, not a
+            // separate NID/family card, so route them the same way.
+            applyFieldSyncToDOM('data-pp-field', fieldMap);
+        }
+    };
+
     // Generic update function
     async function doUpdate(category, data, field) {
         try {
@@ -885,17 +941,36 @@ async function regenerateTravelerSummary() {
                     data: data
                 })
             });
-            
+
             const result = await response.json();
-            
+
             if (result.success) {
+                // (2026-12-26, Bug B-family fix) same live-update as the
+                // Information-tab Full Name fix — this passport-card Full
+                // Name field also syncs to travelers.name server-side now
+                // (see update.php), so mirror it in the header here too,
+                // without needing a reload.
+                if (category === 'passport_info' && data && data.full_name) {
+                    const headerEl = document.getElementById('traveler-header-name');
+                    if (headerEl) headerEl.textContent = data.full_name;
+                }
+
+                // (2026-12-26, Details<->Information sync project) the
+                // Information tab lives in the same page (CSS-toggled, see
+                // show-travelers.php) and exposes window.applyInfoTabFieldSync
+                // (defined in st-informations.php) for exactly this — push
+                // the translated field changes there live, no reload needed.
+                if (result.info_tab_sync && typeof window.applyInfoTabFieldSync === 'function') {
+                    window.applyInfoTabFieldSync(category, result.info_tab_sync);
+                }
+
                 // Hide edit mode, show display mode
                 field.classList.remove('editing');
                 const display = field.querySelector('.field-display');
                 const input = field.querySelector('.field-input');
                 if (display) display.classList.remove('hidden');
                 if (input) input.classList.add('hidden');
-                
+
                 // Update display based on category
                 if (category === 'address') {
                     const displayContainer = field.querySelector('.field-display .text-sm');

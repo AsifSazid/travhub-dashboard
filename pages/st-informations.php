@@ -203,6 +203,13 @@ if (empty($travelerId)) {
 
     <script>
         const TRAVELER_SYS_ID = <?= json_encode($travelerId ?? '') ?>;
+        // (2026-12-26, dev-404 fix) this file is include()'d by show-travelers.php,
+        // which already defines $ip_port from ../ippath.txt (same pattern as
+        // st-details.php's $updateApi). The fetch() calls below used to hardcode
+        // root-absolute "/api/travelers/..." URLs, which 404'd whenever the app
+        // isn't hosted at the server root (e.g. local dev under /tmss/) — fixed by
+        // prefixing every one of them with API_BASE instead.
+        const API_BASE = <?= json_encode($ip_port ?? '') ?>;
 
         // Application state
         const state = {
@@ -468,7 +475,19 @@ if (empty($travelerId)) {
             generateStepNavigation();
             updateUI();
 
-            if (TRAVELER_SYS_ID) await loadFromDB();
+            // (2026-12-26, pre-existing bug found & fixed during
+            // Details<->Information sync project testing) generateFormSteps()
+            // above renders the form BEFORE loadFromDB() has populated
+            // state.applicant.* from the database — so any field loadFromDB()
+            // sets (date_of_birth and everything else loaded there) was never
+            // actually reflected in the visible DOM on first page load; only
+            // a later user-triggered re-render (e.g. editing some other field)
+            // would ever show it. Re-render once loadFromDB() resolves so the
+            // initially-displayed form actually reflects the loaded data.
+            if (TRAVELER_SYS_ID) {
+                await loadFromDB();
+                generateFormSteps();
+            }
             if (TRAVELER_SYS_ID) await refreshConflictBadge();
 
             // (2026-12-26, F1) sync path — arriving here right after a
@@ -652,13 +671,62 @@ if (empty($travelerId)) {
                     </div>
                     <div>
                         <label class="block text-gray-700 mb-2">Expiry Date *</label>
-                        <input type="date" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500" 
-                               value="${applicant.passportInfo.pp_expiry_date || ''}" 
+                        <input type="date" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                               value="${applicant.passportInfo.pp_expiry_date || ''}"
                                onchange="updateApplicantData('passportInfo', 'pp_expiry_date', this.value)" required>
                     </div>
                 </div>
                 <p class="text-sm text-gray-500 mt-4">* Required fields</p>
+
+                <!-- (2026-12-26, Details<->Information sync project) Emergency
+                     Contact previously existed ONLY on the Details tab
+                     (passport_info.bio_info.emergency_contact) with no
+                     Information-tab UI at all — added here so both tabs can
+                     edit the same data. Saved via the passport_info category
+                     (same as the rest of this step), nested under
+                     emergency_contact, matching update.php's existing
+                     special-cased merge for that key. -->
+                <div class="mt-8 pt-6 border-t border-gray-200">
+                    <h4 class="text-gray-800 font-semibold mb-4">Emergency Contact</h4>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-gray-700 mb-2">Name</label>
+                            <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                   value="${(applicant.passportInfo.pp_emergency_contact || {}).name || ''}"
+                                   onchange="updateEmergencyContactField('name', this.value)">
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 mb-2">Relationship</label>
+                            <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                   value="${(applicant.passportInfo.pp_emergency_contact || {}).relationship || ''}"
+                                   onchange="updateEmergencyContactField('relationship', this.value)">
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 mb-2">Telephone</label>
+                            <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                   value="${(applicant.passportInfo.pp_emergency_contact || {}).telephone || ''}"
+                                   onchange="updateEmergencyContactField('telephone', this.value)">
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 mb-2">Address</label>
+                            <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                   value="${(applicant.passportInfo.pp_emergency_contact || {}).address || ''}"
+                                   onchange="updateEmergencyContactField('address', this.value)">
+                        </div>
+                    </div>
+                </div>
             `;
+        }
+
+        // (2026-12-26, Details<->Information sync project) helper for the
+        // Emergency Contact fields added above — keeps them nested under
+        // passportInfo.pp_emergency_contact in state, mirroring how
+        // update.php stores/merges emergency_contact as a nested object.
+        function updateEmergencyContactField(field, value) {
+            if (!state.applicant.passportInfo.pp_emergency_contact) {
+                state.applicant.passportInfo.pp_emergency_contact = {};
+            }
+            state.applicant.passportInfo.pp_emergency_contact[field] = value;
         }
 
         // ── Step 1: Personal Information ─────────────────────────────────────────
@@ -954,9 +1022,67 @@ if (empty($travelerId)) {
                             </div>
                             <div>
                                 <label class="block text-gray-700 mb-2">Issue Date (If applicable)</label>
-                                <input type="date" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500" 
-                                       value="${applicant.nidInfo.nid_isue_date || ''}" 
+                                <input type="date" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.nid_isue_date || ''}"
                                        onchange="updateApplicantData('nidInfo', 'nid_isue_date', this.value)">
+                            </div>
+                        </div>
+
+                        <!-- (2026-12-26, Details<->Information sync project)
+                             these fields previously existed ONLY on the
+                             Details tab's NID card — added here so both tabs
+                             share the same data. Stored under their canonical
+                             (Details-tab) key names directly, matching
+                             NID_CANONICAL_MAP's pass-through for
+                             unrecognized keys in server/info_merge.php. -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+                            <div>
+                                <label class="block text-gray-700 mb-2">PIN</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.pin || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'pin', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Name (Bangla)</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.name_bn || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'name_bn', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Name (English)</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.name_en || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'name_en', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Father's Name</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.father_name || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'father_name', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Mother's Name</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.mother_name || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'mother_name', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Date of Birth</label>
+                                <input type="date" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.date_of_birth || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'date_of_birth', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Blood Group</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.blood_group || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'blood_group', this.value)">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Address</label>
+                                <input type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                       value="${applicant.nidInfo.address || ''}"
+                                       onchange="updateApplicantData('nidInfo', 'address', this.value)">
                             </div>
                         </div>
                     </div>
@@ -1834,7 +1960,19 @@ if (empty($travelerId)) {
         // ── Step → category mapping ────────────────────────────────────────────
         function getStepCategory(stepIndex) {
             const map = {
-                0: { category: 'passport_info',   getData: () => state.applicant.passportInfo },
+                0: { category: 'passport_info',   getData: () => {
+                        // (2026-12-26, Details<->Information sync project)
+                        // rename pp_emergency_contact -> emergency_contact
+                        // before sending, matching the key name update.php's
+                        // updatePassportInfo() and update_info.php's
+                        // savePassportOrNidInfo() both special-case.
+                        const pi = { ...state.applicant.passportInfo };
+                        if (pi.pp_emergency_contact) {
+                            pi.emergency_contact = pi.pp_emergency_contact;
+                            delete pi.pp_emergency_contact;
+                        }
+                        return pi;
+                    } },
                 1: { category: 'personal_info',   getData: () => ({
                         ...state.applicant.passportInfo,
                         occupation_type: (state.applicant.workInfoForUSA || {}).wi_primary_occupation_type,
@@ -1870,7 +2008,7 @@ if (empty($travelerId)) {
             if (!sectionData) return true;
             setSaveStatus('Saving...', 'blue');
             try {
-                const res = await fetch('/api/travelers/update_info.php', {
+                const res = await fetch(API_BASE + 'api/travelers/update_info.php', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ traveler_id: TRAVELER_SYS_ID, category, data: sectionData }),
@@ -1879,6 +2017,21 @@ if (empty($travelerId)) {
                 if (result.success) {
                     setSaveStatus('Saved ✓', 'green');
                     setTimeout(() => setSaveStatus('', 'gray'), 1500);
+                    // (2026-12-26, Bug B fix) Full Name lives in personal_info here but the
+                    // Details-tab header reads travelers.name — the backend now syncs that
+                    // column on save (see update_info.php), so mirror it live in the DOM too,
+                    // since st-details.php is already present (just hidden) in the same page.
+                    if (category === 'personal_info' && sectionData && sectionData.full_name) {
+                        const headerEl = document.getElementById('traveler-header-name');
+                        if (headerEl) headerEl.textContent = sectionData.full_name;
+                    }
+                    // (2026-12-26, Details<->Information sync project) push
+                    // this save's effect into the Details tab's DOM, live —
+                    // it's present in the same page (CSS-toggled), exposing
+                    // window.applyDetailsTabFieldSync for exactly this.
+                    if (result.details_tab_sync && typeof window.applyDetailsTabFieldSync === 'function') {
+                        window.applyDetailsTabFieldSync(category, result.details_tab_sync);
+                    }
                     return true;
                 }
                 setSaveStatus('Save failed', 'red');
@@ -1888,6 +2041,35 @@ if (empty($travelerId)) {
                 return false;
             }
         }
+
+        // (2026-12-26, Details<->Information sync project) public entry
+        // point the Details tab's doUpdate() calls with the fields it just
+        // saved, translated into THIS tab's wizard key names (see
+        // server/info_merge.php's syncPassportFieldsToWizardKeys /
+        // syncNidFieldsToWizardKeys on the PHP side). Updates in-memory
+        // state and re-renders only if that step is the one currently shown
+        // (re-rendering a hidden step would be wasted work and could reset
+        // any in-progress edit on the visible step).
+        window.applyInfoTabFieldSync = function (category, fieldMap) {
+            if (!fieldMap) return;
+            let targetStep = null;
+            let targetCategory = null;
+            if (category === 'passport_info') {
+                targetStep = 0; targetCategory = 'passportInfo';
+            } else if (category === 'nid_info') {
+                targetStep = 3; targetCategory = 'nidInfo';
+            }
+            if (!targetCategory) return;
+            if (!state.applicant[targetCategory]) state.applicant[targetCategory] = {};
+            Object.keys(fieldMap).forEach(key => {
+                if (fieldMap[key] !== undefined && fieldMap[key] !== null) {
+                    state.applicant[targetCategory][key] = fieldMap[key];
+                }
+            });
+            if (state.currentStep === targetStep) {
+                generateFormSteps();
+            }
+        };
 
         // ── setSaveStatus ──────────────────────────────────────────────────────
         function setSaveStatus(msg, color) {
@@ -1904,7 +2086,7 @@ if (empty($travelerId)) {
         async function refreshConflictBadge() {
             if (!TRAVELER_SYS_ID) return;
             try {
-                const res = await fetch(`/api/travelers/info-conflicts.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
+                const res = await fetch(`${API_BASE}api/travelers/info-conflicts.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
                 const data = await res.json();
                 const badge = document.getElementById('conflict-badge');
                 if (!badge) return;
@@ -1932,7 +2114,7 @@ if (empty($travelerId)) {
             list.innerHTML = 'Loading...';
 
             try {
-                const res = await fetch(`/api/travelers/info-conflicts.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
+                const res = await fetch(`${API_BASE}api/travelers/info-conflicts.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
                 const data = await res.json();
                 if (!data.success || !data.conflicts.length) {
                     list.innerHTML = '<p class="text-gray-500 text-sm">No pending conflicts.</p>';
@@ -1971,7 +2153,7 @@ if (empty($travelerId)) {
 
         async function resolveConflict(uuid, accept) {
             try {
-                const res = await fetch('/api/travelers/resolve-info-conflict.php', {
+                const res = await fetch(API_BASE + 'api/travelers/resolve-info-conflict.php', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ uuid, accept }),
@@ -2004,7 +2186,7 @@ if (empty($travelerId)) {
             list.innerHTML = 'Loading...';
 
             try {
-                const res = await fetch(`/api/travelers/info-history.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
+                const res = await fetch(`${API_BASE}api/travelers/info-history.php?traveler_id=${encodeURIComponent(TRAVELER_SYS_ID)}`);
                 const data = await res.json();
                 if (!data.success || !data.history.length) {
                     list.innerHTML = '<p class="text-gray-500 text-sm">No history yet.</p>';
@@ -2056,7 +2238,7 @@ if (empty($travelerId)) {
         async function loadFromDB() {
             setSaveStatus('Loading...', 'gray');
             try {
-                const res  = await fetch(`/api/travelers/get_info.php?traveler_id=${TRAVELER_SYS_ID}`);
+                const res  = await fetch(`${API_BASE}api/travelers/get_info.php?traveler_id=${TRAVELER_SYS_ID}`);
                 const data = await res.json();
                 if (!data.success) { setSaveStatus('Load failed', 'red'); return; }
 
@@ -2077,6 +2259,11 @@ if (empty($travelerId)) {
                 if (bio.sex) {
                     const s = bio.sex.toLowerCase();
                     state.applicant.passportInfo.pp_gender = s === 'm' ? 'male' : s === 'f' ? 'female' : s;
+                }
+                // (2026-12-26, Details<->Information sync project) load the
+                // Emergency Contact fields added to this step's UI.
+                if (bio.emergency_contact) {
+                    state.applicant.passportInfo.pp_emergency_contact = { ...bio.emergency_contact };
                 }
 
                 // personal_info → Step 1
@@ -2104,7 +2291,25 @@ if (empty($travelerId)) {
                 if (Array.isArray(data.nid_info) && data.nid_info.length) {
                     const nid = data.nid_info[0].bio_info || {};
                     state.applicant.nidInfo.has_nid = true;
-                    if (nid.nid_number) state.applicant.nidInfo.nid_number = nid.nid_number;
+                    // (2026-12-26, Details<->Information sync project)
+                    // storage now uses "national_id" as the canonical key
+                    // (matching the Details tab) — fall back to the old
+                    // "nid_number" key for data saved before this fix.
+                    if (nid.national_id) state.applicant.nidInfo.nid_number = nid.national_id;
+                    else if (nid.nid_number) state.applicant.nidInfo.nid_number = nid.nid_number;
+                    if (nid.nid_issuing_authority) state.applicant.nidInfo.nid_issuing_authority = nid.nid_issuing_authority;
+                    if (nid.issue_date) state.applicant.nidInfo.nid_isue_date = toInputDate(nid.issue_date);
+                    else if (nid.nid_isue_date) state.applicant.nidInfo.nid_isue_date = nid.nid_isue_date;
+                    // (2026-12-26, Details<->Information sync project) load
+                    // the NID extra fields added to this step's UI.
+                    if (nid.pin) state.applicant.nidInfo.pin = nid.pin;
+                    if (nid.name_bn) state.applicant.nidInfo.name_bn = nid.name_bn;
+                    if (nid.name_en) state.applicant.nidInfo.name_en = nid.name_en;
+                    if (nid.father_name) state.applicant.nidInfo.father_name = nid.father_name;
+                    if (nid.mother_name) state.applicant.nidInfo.mother_name = nid.mother_name;
+                    if (nid.date_of_birth) state.applicant.nidInfo.date_of_birth = toInputDate(nid.date_of_birth);
+                    if (nid.blood_group) state.applicant.nidInfo.blood_group = nid.blood_group;
+                    if (nid.address) state.applicant.nidInfo.address = nid.address;
                 }
 
                 // family_info → Step 4
@@ -2182,7 +2387,7 @@ if (empty($travelerId)) {
         async function loadFromDB() {
             setSaveStatus('Loading...', 'gray');
             try {
-                const res  = await fetch(`/api/travelers/get_info.php?traveler_id=${TRAVELER_SYS_ID}`);
+                const res  = await fetch(`${API_BASE}api/travelers/get_info.php?traveler_id=${TRAVELER_SYS_ID}`);
                 const data = await res.json();
                 if (!data.success) { setSaveStatus('Load failed', 'red'); return; }
 
@@ -2203,6 +2408,11 @@ if (empty($travelerId)) {
                 if (bio.sex) {
                     const s = bio.sex.toLowerCase();
                     state.applicant.passportInfo.pp_gender = s === 'm' ? 'male' : s === 'f' ? 'female' : s;
+                }
+                // (2026-12-26, Details<->Information sync project) load the
+                // Emergency Contact fields added to this step's UI.
+                if (bio.emergency_contact) {
+                    state.applicant.passportInfo.pp_emergency_contact = { ...bio.emergency_contact };
                 }
 
                 // personal_info → Step 1
@@ -2235,7 +2445,25 @@ if (empty($travelerId)) {
                 if (Array.isArray(data.nid_info) && data.nid_info.length) {
                     const nid = data.nid_info[0].bio_info || {};
                     state.applicant.nidInfo.has_nid = true;
-                    if (nid.nid_number) state.applicant.nidInfo.nid_number = nid.nid_number;
+                    // (2026-12-26, Details<->Information sync project)
+                    // storage now uses "national_id" as the canonical key
+                    // (matching the Details tab) — fall back to the old
+                    // "nid_number" key for data saved before this fix.
+                    if (nid.national_id) state.applicant.nidInfo.nid_number = nid.national_id;
+                    else if (nid.nid_number) state.applicant.nidInfo.nid_number = nid.nid_number;
+                    if (nid.nid_issuing_authority) state.applicant.nidInfo.nid_issuing_authority = nid.nid_issuing_authority;
+                    if (nid.issue_date) state.applicant.nidInfo.nid_isue_date = toInputDate(nid.issue_date);
+                    else if (nid.nid_isue_date) state.applicant.nidInfo.nid_isue_date = nid.nid_isue_date;
+                    // (2026-12-26, Details<->Information sync project) load
+                    // the NID extra fields added to this step's UI.
+                    if (nid.pin) state.applicant.nidInfo.pin = nid.pin;
+                    if (nid.name_bn) state.applicant.nidInfo.name_bn = nid.name_bn;
+                    if (nid.name_en) state.applicant.nidInfo.name_en = nid.name_en;
+                    if (nid.father_name) state.applicant.nidInfo.father_name = nid.father_name;
+                    if (nid.mother_name) state.applicant.nidInfo.mother_name = nid.mother_name;
+                    if (nid.date_of_birth) state.applicant.nidInfo.date_of_birth = toInputDate(nid.date_of_birth);
+                    if (nid.blood_group) state.applicant.nidInfo.blood_group = nid.blood_group;
+                    if (nid.address) state.applicant.nidInfo.address = nid.address;
                 }
 
                 // family_info → Step 4
@@ -2316,7 +2544,7 @@ if (empty($travelerId)) {
             if (!sectionData) return true;
             setSaveStatus('Saving...', 'blue');
             try {
-                const res = await fetch('/api/travelers/update_info.php', {
+                const res = await fetch(API_BASE + 'api/travelers/update_info.php', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ traveler_id: TRAVELER_SYS_ID, category, data: sectionData }),
@@ -2325,6 +2553,19 @@ if (empty($travelerId)) {
                 if (result.success) {
                     setSaveStatus('Saved ✓', 'green');
                     setTimeout(() => setSaveStatus('', 'gray'), 1500);
+                    // (2026-12-26, Bug B fix) see the other saveSectionToDB copy above for
+                    // the full explanation — this is the duplicate definition (pre-existing,
+                    // out of scope to merge here), patched identically so both paths work.
+                    if (category === 'personal_info' && sectionData && sectionData.full_name) {
+                        const headerEl = document.getElementById('traveler-header-name');
+                        if (headerEl) headerEl.textContent = sectionData.full_name;
+                    }
+                    // (2026-12-26, Details<->Information sync project) same
+                    // patch as the other saveSectionToDB copy — see there for
+                    // the full explanation.
+                    if (result.details_tab_sync && typeof window.applyDetailsTabFieldSync === 'function') {
+                        window.applyDetailsTabFieldSync(category, result.details_tab_sync);
+                    }
                     return true;
                 }
                 setSaveStatus('Save failed', 'red');

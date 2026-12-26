@@ -97,12 +97,17 @@
 <script>
 (function() {
     const TRAVELER_ID = <?= json_encode($travelerId) ?>;
+    // (2026-12-26, dev-404 fix) see st-informations.php for the full explanation —
+    // this file's fetch() calls hardcoded root-absolute "/api/travelers/..." URLs,
+    // which 404 when the app isn't hosted at the server root. $ip_port comes from
+    // show-travelers.php (this file is include()'d by it, same PHP scope).
+    const API_BASE = <?= json_encode($ip_port ?? '') ?>;
     let credentials = [];
 
     // ── Load ──────────────────────────────────────────────────────────────────
     async function loadCredentials() {
         try {
-            const res  = await fetch(`/api/travelers/credentials.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
+            const res  = await fetch(`${API_BASE}api/travelers/credentials.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
             const data = await res.json();
             document.getElementById('credLoading').classList.add('hidden');
 
@@ -220,7 +225,7 @@
 
     async function persistCredentials() {
         try {
-            const res = await fetch('/api/travelers/credentials.php', {
+            const res = await fetch(API_BASE + 'api/travelers/credentials.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',

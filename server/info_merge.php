@@ -366,3 +366,253 @@ function applyFlatToNested(array $base, array $flat): array
     }
     return $base;
 }
+
+// ============================================================================
+// (2026-12-26) Details-tab <-> Information-tab field sync
+// ============================================================================
+/**
+ * The Details tab (st-details.php / api/travelers/update.php) and the
+ * Information tab (st-informations.php / api/travelers/update_info.php) both
+ * read/write the SAME travelers.passport_info / travelers.nid_info JSON
+ * columns, but historically used DIFFERENT key names for the same logical
+ * field inside bio_info/nid_info (e.g. Details' "passport_number" vs
+ * Information's "pp_number"). Neither tab ever overwrote the other's key, so
+ * both sets of keys silently coexisted, out of sync, in the same object.
+ *
+ * CANONICAL_KEY is the single key name now used in storage going forward.
+ * It matches the Details-tab's existing, human-readable naming (already the
+ * convention `update.php` and the DB have used since before this fix).
+ * $infoWizardKey is the Information-tab wizard's own key name (its UI/JS is
+ * left unchanged — only the save path now translates to/from the canonical
+ * key so both tabs end up reading/writing the exact same storage slot).
+ */
+const PASSPORT_CANONICAL_MAP = [
+    // canonical_key => info-tab wizard key
+    'passport_number'   => 'pp_number',
+    'given_names'       => 'pp_given_name',
+    'surname'           => 'pp_family_name',
+    'date_of_birth'     => 'pp_dob',
+    'date_of_issue'     => 'pp_issue_date',
+    'date_of_expiry'    => 'pp_expiry_date',
+    'place_of_birth'    => 'pp_pob',
+    'issuing_authority' => 'pp_issuing_authority',
+    // 'sex' is handled separately (see syncGenderAcrossTabs) because its
+    // VALUE format also differs ("M"/"F" vs "male"/"female"), not just the key.
+];
+
+const NID_CANONICAL_MAP = [
+    'national_id' => 'nid_number',
+    'issue_date'  => 'nid_isue_date', // (sic) Information-tab's own typo'd field name, left as-is
+];
+
+/**
+ * canonicalSexToWizardGender — "M"/"F" (Details-tab/passport convention) ->
+ * "male"/"female" (Information-tab wizard dropdown convention).
+ */
+function canonicalSexToWizardGender(?string $sex): ?string
+{
+    if ($sex === null) return null;
+    $s = strtoupper(trim($sex));
+    if ($s === 'M' || $s === 'MALE') return 'male';
+    if ($s === 'F' || $s === 'FEMALE') return 'female';
+    return null; // unrecognized — don't guess, leave wizard field untouched
+}
+
+/**
+ * wizardGenderToCanonicalSex — inverse of the above, for when the user
+ * changes the Information-tab's gender dropdown.
+ */
+function wizardGenderToCanonicalSex(?string $gender): ?string
+{
+    if ($gender === null) return null;
+    $g = strtolower(trim($gender));
+    if ($g === 'male' || $g === 'm') return 'M';
+    if ($g === 'female' || $g === 'f') return 'F';
+    return null;
+}
+
+/**
+ * splitFullName — "Asif Mostofa Sazid" -> givenName="Asif Mostofa",
+ * familyName="Sazid". Mirrors st-informations.php's own JS splitName()
+ * (last whitespace-separated word = family name) so both sides agree on
+ * the same split convention.
+ */
+function splitFullName(?string $full): array
+{
+    $full = trim((string)$full);
+    if ($full === '') {
+        return ['given' => '', 'family' => ''];
+    }
+    $parts = preg_split('/\s+/', $full);
+    if (count($parts) > 1) {
+        $family = array_pop($parts);
+        $given  = implode(' ', $parts);
+    } else {
+        $given  = $parts[0];
+        $family = '';
+    }
+    return ['given' => $given, 'family' => $family];
+}
+
+/**
+ * joinGivenFamily — inverse of splitFullName, for building the Details-tab's
+ * single flat "full_name"-style string out of the Information-tab's split
+ * given/family fields (used for family members: father/mother/spouse).
+ */
+function joinGivenFamily(?string $given, ?string $family): string
+{
+    $given = trim((string)$given);
+    $family = trim((string)$family);
+    return trim($given . ' ' . $family);
+}
+
+/**
+ * syncPassportFieldsToWizardKeys — given a flat array of CANONICAL passport
+ * field changes (Details-tab key names) that were just saved, return the
+ * equivalent flat array using the Information-tab wizard's own key names,
+ * ready to be merged into passport_info[*].bio_info by the Information-tab
+ * save path (or pushed live into its DOM). Handles the gender value-format
+ * conversion automatically.
+ *
+ * @param array $canonicalChanged  e.g. ['passport_number' => 'A1234567', 'sex' => 'M']
+ * @return array e.g. ['pp_number' => 'A1234567', 'pp_gender' => 'male']
+ */
+function syncPassportFieldsToWizardKeys(array $canonicalChanged): array
+{
+    $out = [];
+    foreach (PASSPORT_CANONICAL_MAP as $canonical => $wizardKey) {
+        if (array_key_exists($canonical, $canonicalChanged)) {
+            $out[$wizardKey] = $canonicalChanged[$canonical];
+        }
+    }
+    if (array_key_exists('sex', $canonicalChanged)) {
+        $mapped = canonicalSexToWizardGender($canonicalChanged['sex']);
+        if ($mapped !== null) {
+            $out['pp_gender'] = $mapped;
+        }
+    }
+    return $out;
+}
+
+/**
+ * syncWizardKeysToPassportFields — inverse: Information-tab wizard key names
+ * -> Details-tab canonical key names, for propagating an Information-tab
+ * save back into the Details-tab's storage/DOM.
+ *
+ * @param array $wizardChanged  e.g. ['pp_number' => 'A1234567', 'pp_gender' => 'male']
+ * @return array e.g. ['passport_number' => 'A1234567', 'sex' => 'M']
+ */
+function syncWizardKeysToPassportFields(array $wizardChanged): array
+{
+    $wizardToCanonical = array_flip(PASSPORT_CANONICAL_MAP);
+    $out = [];
+    foreach ($wizardToCanonical as $wizardKey => $canonical) {
+        if (array_key_exists($wizardKey, $wizardChanged)) {
+            $out[$canonical] = $wizardChanged[$wizardKey];
+        }
+    }
+    if (array_key_exists('pp_gender', $wizardChanged)) {
+        $mapped = wizardGenderToCanonicalSex($wizardChanged['pp_gender']);
+        if ($mapped !== null) {
+            $out['sex'] = $mapped;
+        }
+    }
+    return $out;
+}
+
+/** Same idea as the two functions above, but for nid_info. */
+function syncNidFieldsToWizardKeys(array $canonicalChanged): array
+{
+    $out = [];
+    foreach (NID_CANONICAL_MAP as $canonical => $wizardKey) {
+        if (array_key_exists($canonical, $canonicalChanged)) {
+            $out[$wizardKey] = $canonicalChanged[$canonical];
+        }
+    }
+    return $out;
+}
+
+function syncWizardKeysToNidFields(array $wizardChanged): array
+{
+    $wizardToCanonical = array_flip(NID_CANONICAL_MAP);
+    $out = [];
+    foreach ($wizardToCanonical as $wizardKey => $canonical) {
+        if (array_key_exists($wizardKey, $wizardChanged)) {
+            $out[$canonical] = $wizardChanged[$wizardKey];
+        }
+    }
+    return $out;
+}
+
+/**
+ * syncFamilyNameToFamilyInfo — Details tab saved a flat father/mother/spouse
+ * name string. Split it and upsert the matching relation entry inside
+ * family_info.familyMembers[] (creating the member if it doesn't exist yet,
+ * updating givenName/familyName in place if it does — dob/nationality on an
+ * existing member are left untouched).
+ *
+ * @param array  $familyInfo   current decoded family_info column (may be [])
+ * @param string $relation     'father' | 'mother' | 'spouse'
+ * @param string $fullName     flat name string from the Details-tab field
+ * @return array updated family_info, ready to json_encode and persist
+ */
+function syncFamilyNameToFamilyInfo(array $familyInfo, string $relation, string $fullName): array
+{
+    $split = splitFullName($fullName);
+    $members = $familyInfo['familyMembers'] ?? [];
+    if (!is_array($members)) {
+        $members = [];
+    }
+
+    $found = false;
+    foreach ($members as &$m) {
+        if (($m['relation'] ?? '') === $relation) {
+            $m['givenName'] = $split['given'];
+            $m['familyName'] = $split['family'];
+            $found = true;
+            break;
+        }
+    }
+    unset($m);
+
+    if (!$found) {
+        $members[] = [
+            'relation'    => $relation,
+            'givenName'   => $split['given'],
+            'familyName'  => $split['family'],
+            'dob'         => '',
+            'nationality' => 'Bangladeshi',
+        ];
+    }
+
+    $familyInfo['familyMembers'] = $members;
+    return $familyInfo;
+}
+
+/**
+ * familyInfoToFlatNames — inverse: given the family_info column, extract
+ * father/mother/spouse as flat "Given Family" strings for the Details-tab
+ * passport card's father_name/mother_name/spouse_name fields.
+ *
+ * @return array e.g. ['father_name' => 'Abdul Karim', 'mother_name' => '...']
+ *   (only keys for relations actually present in familyMembers are returned)
+ */
+function familyInfoToFlatNames(array $familyInfo): array
+{
+    $relationToField = ['father' => 'father_name', 'mother' => 'mother_name', 'spouse' => 'spouse_name'];
+    $out = [];
+    $members = $familyInfo['familyMembers'] ?? [];
+    if (!is_array($members)) {
+        return $out;
+    }
+    foreach ($members as $m) {
+        $relation = $m['relation'] ?? '';
+        if (isset($relationToField[$relation])) {
+            $joined = joinGivenFamily($m['givenName'] ?? '', $m['familyName'] ?? '');
+            if ($joined !== '') {
+                $out[$relationToField[$relation]] = $joined;
+            }
+        }
+    }
+    return $out;
+}

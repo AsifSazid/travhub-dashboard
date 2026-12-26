@@ -80,7 +80,28 @@
 <script>
 (function() {
     const TRAVELER_ID = <?= json_encode($travelerId) ?>;
+    // (2026-12-26, dev-404 fix) see st-informations.php for the full explanation —
+    // this file's fetch() calls hardcoded root-absolute "/api/travelers/..." URLs,
+    // which 404 when the app isn't hosted at the server root. $ip_port comes from
+    // show-travelers.php (this file is include()'d by it, same PHP scope).
+    const API_BASE = <?= json_encode($ip_port ?? '') ?>;
     const IS_ADMIN = <?= json_encode(($_SESSION['role'] ?? null) == '0') ?>;
+
+    // (2026-12-26, dev-404 fix) list-documents.php's buildFileUrl() returns a
+    // root-relative path (e.g. "api/file/serve.php?..."); turn every doc's
+    // page url into a full URL once here, right after the groups come in.
+    function prefixDocUrls(groups) {
+        if (!groups) return;
+        Object.values(groups).forEach(docList => {
+            (docList || []).forEach(doc => {
+                (doc.pages || []).forEach(p => {
+                    if (p && p.url && !/^https?:\/\//i.test(p.url)) {
+                        p.url = API_BASE + p.url;
+                    }
+                });
+            });
+        });
+    }
 
     const FOLDERS = [
         { key: 'passport_identity',      icon: 'fa-passport',    color: 'blue' },
@@ -103,12 +124,21 @@
     async function load() {
         try {
             const status = viewingDeleted ? 'deleted' : 'active';
-            const res  = await fetch(`/api/travelers/list-documents.php?traveler_sys_id=${TRAVELER_ID}&include_pages=1&group_by=smb_folder&status=${status}`);
+            const res  = await fetch(`${API_BASE}api/travelers/list-documents.php?traveler_sys_id=${TRAVELER_ID}&include_pages=1&group_by=smb_folder&status=${status}`);
             const data = await res.json();
 
             document.getElementById('docsLoading').classList.add('hidden');
 
             if (!data.success) return;
+
+            // (2026-12-26, dev-404 fix) list-documents.php's buildFileUrl() now
+            // returns a path relative to the app root (e.g. "api/file/serve.php?..."),
+            // not root-absolute, so it works under a subfolder like /tmss/ too —
+            // this file's own API_BASE constant (same one used for the fetch()
+            // calls above) is prefixed here, once, right after the API response
+            // comes in, so every downstream consumer of a doc's `.url` (thumbnails,
+            // the doc viewer, copy-to-clipboard) already gets a full, correct URL.
+            prefixDocUrls(data.groups);
 
             document.getElementById('docsExplorer').classList.add('hidden');
             document.getElementById('docsEmpty').classList.add('hidden');
@@ -369,7 +399,7 @@
 
     window.restoreDoc = function(sysId) {
         if (!confirm('এই document restore করবেন? আবার Documents tab-এ দেখা যাবে।')) return;
-        fetch('/api/travelers/restore-document.php', {
+        fetch(API_BASE + 'api/travelers/restore-document.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -659,7 +689,7 @@
 
     window.confirmMoveDoc = function(sysId) {
         const newFolder = document.getElementById('moveTargetFolder').value;
-        fetch(`/api/travelers/move-document.php`, {
+        fetch(`${API_BASE}api/travelers/move-document.php`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -680,7 +710,7 @@
         if (newStem === null) return;
         if (!newStem.trim()) { alert('নাম খালি রাখা যাবে না'); return; }
 
-        fetch(`/api/travelers/rename-document.php`, {
+        fetch(`${API_BASE}api/travelers/rename-document.php`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -730,7 +760,7 @@
         if (confirmInput !== sysId) { alert('Document ID মেলেনি — আবার চেষ্টা করুন'); return; }
         if (reason.length < 5)      { alert('Delete করার কারণ লিখুন (কমপক্ষে ৫ অক্ষর)'); return; }
 
-        fetch(`/api/travelers/delete-document.php`, {
+        fetch(`${API_BASE}api/travelers/delete-document.php`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',

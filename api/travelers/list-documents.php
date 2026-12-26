@@ -227,5 +227,13 @@ echo json_encode([
 // ============================================================================
 function buildFileUrl($docSysId, $filename) {
     if (!$docSysId || !$filename) return null;
-    return '/api/file/serve.php?doc_id=' . urlencode($docSysId) . '&file=' . urlencode($filename);
+    // (2026-12-26, dev-404 fix) this used to return a root-absolute path
+    // ("/api/file/serve.php?..."), which 404'd whenever the app isn't hosted
+    // at the server root (e.g. local dev under /tmss/). This API file has no
+    // $ip_port/base-path of its own (that's a page-scope variable from
+    // ippath.txt, not available to API endpoints), so instead we return a
+    // path relative to the app root, and the frontend (st-documents.php,
+    // which already has its own API_BASE constant) prefixes it the same way
+    // it prefixes every other API call.
+    return 'api/file/serve.php?doc_id=' . urlencode($docSysId) . '&file=' . urlencode($filename);
 }

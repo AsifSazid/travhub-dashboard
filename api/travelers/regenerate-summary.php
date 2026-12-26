@@ -250,9 +250,10 @@ Task: Write a concise, factual, third-person profile narrative of this traveler 
 - Merge existing profile with new document information
 - Keep everything still true, add what is new, correct anything superseded
 - Include: identity, passport details, visa status, travel history, financial standing if known
+- MANDATORY hard facts — these are the concrete, operational details a travel agent needs to actually execute travel planning, and they must NEVER be dropped or paraphrased into vague language if present in the documents above: passport number, passport issue date, passport expiry date, and NID number (national ID number). If a [passport] or [nid] document entry above shows a document number (the "#..." value) or issue/expiry date, state it explicitly and verbatim in the narrative (e.g. "holds passport number A05609096, issued 20-11-2022, expiring 19-11-2027" or "NID number is ..."). Do not summarize these away as "has a valid passport" — the actual number and dates are the point.
 - If any document is marked EXPIRED or EXPIRING SOON above, explicitly mention that in the summary (e.g. "passport expired on X" or "visa expiring in N days") — this is operationally important for the agency
-- Do NOT invent facts. Use only what the documents state.
-- Write in neutral third-person, 3-6 sentences.
+- Do NOT invent facts. Use only what the documents state. Only omit a mandatory hard fact above if it is genuinely not present in any document on file.
+- Write in neutral third-person, 4-7 sentences (allow one extra sentence over the previous limit if needed to fit the mandatory hard facts in without cramming).
 - The "summary" value must be PLAIN prose text only — never JSON, never a nested {"summary": ...} object, even if EXISTING PROFILE above happens to look like one (that would be a data-formatting bug, not the intended shape — extract only the prose meaning from it)
 - Return ONLY a JSON object:
 

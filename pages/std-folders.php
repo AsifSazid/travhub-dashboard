@@ -2942,7 +2942,10 @@
         if (this.state.currentPath) smb = smb.replace(/\\+$/, '') + '\\' + this.state.currentPath.replace(/\//g, '\\');
         try { window.location.href = 'file:///' + smb.replace(/\\/g, '/'); } catch (e) {}
     
-        window.location.href = '/api/admin/download-explorer-bat.php?path=' 
+        /* (2026-12-26, dev-404 fix) root-absolute hardcoded URL — same bug
+           class as the other tab files. $ip_port is in scope here (used at
+           the top of this file for $api_file_explorer), so prefix with it. */
+        window.location.href = <?= json_encode($ip_port ?? '') ?> + 'api/admin/download-explorer-bat.php?path='
             + encodeURIComponent(smb);
 
         this.showToast('Explorer opener downloaded.', 'info');

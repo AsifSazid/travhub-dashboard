@@ -160,6 +160,11 @@
 <script>
 (function() {
     const TRAVELER_ID = <?= json_encode($travelerId) ?>;
+    // (2026-12-26, dev-404 fix) see st-informations.php for the full explanation —
+    // this file's fetch() calls hardcoded root-absolute "/api/travelers/..." URLs,
+    // which 404 when the app isn't hosted at the server root. $ip_port comes from
+    // show-travelers.php (this file is include()'d by it, same PHP scope).
+    const API_BASE = <?= json_encode($ip_port ?? '') ?>;
     let selectedLinkTraveler = null;
     let selectedJoinGroup = null; // { sys_id, group_name }
     let searchDebounce = null;
@@ -167,7 +172,7 @@
 
     async function loadLinks() {
         try {
-            const res  = await fetch(`/api/travelers/traveler-links.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
+            const res  = await fetch(`${API_BASE}api/travelers/traveler-links.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
             const data = await res.json();
             document.getElementById('linksLoading').classList.add('hidden');
 
@@ -198,7 +203,7 @@
 
     window.unlinkTraveler = function(linkSysId) {
         if (!confirm('Delete this link?')) return;
-        fetch(`/api/travelers/traveler-links.php?sys_id=${encodeURIComponent(linkSysId)}`, { method: 'DELETE', credentials: 'include' })
+        fetch(`${API_BASE}api/travelers/traveler-links.php?sys_id=${encodeURIComponent(linkSysId)}`, { method: 'DELETE', credentials: 'include' })
             .then(r => r.json())
             .then(res => { if (res.success) loadLinks(); else alert('Failed: ' + (res.message || '')); });
     };
@@ -226,7 +231,7 @@
         if (q.length < 2) { box.classList.add('hidden'); return; }
 
         searchDebounce = setTimeout(async () => {
-            const res  = await fetch(`/api/travelers/search-travelers.php?q=${encodeURIComponent(q)}&exclude=${TRAVELER_ID}`);
+            const res  = await fetch(`${API_BASE}api/travelers/search-travelers.php?q=${encodeURIComponent(q)}&exclude=${TRAVELER_ID}`);
             const data = await res.json();
             if (!data.success || !data.travelers.length) {
                 box.innerHTML = `<div class="px-3 py-2 text-xs text-gray-400">No one found</div>`;
@@ -264,7 +269,7 @@
             body.parent_is_a = (dir === 'a');
         }
 
-        const res = await fetch('/api/travelers/traveler-links.php', {
+        const res = await fetch(API_BASE + 'api/travelers/traveler-links.php', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
             body: JSON.stringify(body)
         });
@@ -276,7 +281,7 @@
 
     async function loadGroups() {
         try {
-            const res  = await fetch(`/api/travelers/traveler-groups.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
+            const res  = await fetch(`${API_BASE}api/travelers/traveler-groups.php?traveler_id=${TRAVELER_ID}`, { credentials: 'include' });
             const data = await res.json();
             document.getElementById('groupsLoading').classList.add('hidden');
 
@@ -339,7 +344,7 @@
         if (q.length < 2) { box.classList.add('hidden'); return; }
 
         groupSearchDebounce = setTimeout(async () => {
-            const res  = await fetch(`/api/travelers/search-groups.php?q=${encodeURIComponent(q)}`, { credentials: 'include' });
+            const res  = await fetch(`${API_BASE}api/travelers/search-groups.php?q=${encodeURIComponent(q)}`, { credentials: 'include' });
             const data = await res.json();
             if (!data.success) {
                 box.innerHTML = `<div class="px-3 py-2 text-xs text-red-500">Error: ${escHtml(data.message || 'Search failed')}</div>`;
@@ -380,7 +385,7 @@
             const desc = document.getElementById('groupDescInput').value.trim();
             if (!name) { alert('Please enter a group name'); return; }
 
-            const res = await fetch('/api/travelers/traveler-groups.php', {
+            const res = await fetch(API_BASE + 'api/travelers/traveler-groups.php', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify({ action: 'create_group', group_name: name, description: desc, traveler_id: TRAVELER_ID })
             });
@@ -389,7 +394,7 @@
         } else {
             if (!selectedJoinGroup) { alert('Please select a group'); return; }
 
-            const res = await fetch('/api/travelers/traveler-groups.php', {
+            const res = await fetch(API_BASE + 'api/travelers/traveler-groups.php', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                 body: JSON.stringify({ action: 'add_member', group_id: selectedJoinGroup.sys_id, traveler_id: TRAVELER_ID })
             });
@@ -418,7 +423,7 @@
     async function refreshGroupMembersList() {
         document.getElementById('groupMembersListEl').innerHTML = '<span class="text-xs text-gray-400">Loading...</span>';
 
-        const res  = await fetch(`/api/travelers/traveler-groups.php?action=members&group_id=${encodeURIComponent(currentGroupMembersId)}`, { credentials: 'include' });
+        const res  = await fetch(`${API_BASE}api/travelers/traveler-groups.php?action=members&group_id=${encodeURIComponent(currentGroupMembersId)}`, { credentials: 'include' });
         const data = await res.json();
         if (!data.success) { document.getElementById('groupMembersListEl').innerHTML = 'Error'; return; }
 
@@ -442,7 +447,7 @@
     window.removeMemberFromGroup = async function(travelerSysId) {
         if (!confirm('Remove this traveler from the group?')) return;
 
-        const res = await fetch('/api/travelers/traveler-groups.php', {
+        const res = await fetch(API_BASE + 'api/travelers/traveler-groups.php', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
             body: JSON.stringify({ action: 'remove_member', group_id: currentGroupMembersId, traveler_id: travelerSysId })
         });
@@ -463,7 +468,7 @@
         addMemberSearchDebounce = setTimeout(async () => {
             // ইতিমধ্যে group-এর সদস্য না — তাই এই group-এর জন্য exclude নেই,
             // কিন্তু নিজেকে exclude করা দরকার
-            const res  = await fetch(`/api/travelers/search-travelers.php?q=${encodeURIComponent(q)}&exclude=${TRAVELER_ID}`);
+            const res  = await fetch(`${API_BASE}api/travelers/search-travelers.php?q=${encodeURIComponent(q)}&exclude=${TRAVELER_ID}`);
             const data = await res.json();
             if (!data.success || !data.travelers.length) {
                 box.innerHTML = `<div class="px-3 py-2 text-xs text-gray-400">No one found</div>`;
@@ -483,7 +488,7 @@
         document.getElementById('addMemberSearchResults').classList.add('hidden');
         document.getElementById('addMemberSearchInput').value = '';
 
-        const res = await fetch('/api/travelers/traveler-groups.php', {
+        const res = await fetch(API_BASE + 'api/travelers/traveler-groups.php', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
             body: JSON.stringify({ action: 'add_member', group_id: currentGroupMembersId, traveler_id: t.sys_id })
         });
@@ -498,7 +503,7 @@
         if (!currentGroupMembersId) return;
         if (!confirm('Are you sure you want to leave this group?')) return;
 
-        const res = await fetch('/api/travelers/traveler-groups.php', {
+        const res = await fetch(API_BASE + 'api/travelers/traveler-groups.php', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
             body: JSON.stringify({ action: 'remove_member', group_id: currentGroupMembersId, traveler_id: TRAVELER_ID })
         });

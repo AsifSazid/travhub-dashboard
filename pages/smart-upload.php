@@ -228,6 +228,11 @@ $docTypes = $pdo->query("
 // Config + State
 // ============================================================================
 const TRAVELER_SYS_ID = <?= json_encode($traveler['sys_id']) ?>;
+// (2026-12-26, dev-404 fix) same root-absolute "/api/travelers/..." hardcoding
+// bug as st-informations.php/st-documents.php/etc — $ip_port is already in
+// scope here (set by show-travelers.php, this file is include()'d), so prefix
+// every fetch() with it instead of assuming the app sits at the server root.
+const API_BASE        = <?= json_encode($ip_port ?? '') ?>;
 const DOC_TYPES       = <?= json_encode($docTypes) ?>;
 // const MAX_BYTES       = 100 * 1024 * 1024; // 100 MB hard limit (frontend)
 const MAX_BYTES       = 50 * 1024 * 1024; // 100 MB hard limit (frontend)
@@ -383,7 +388,7 @@ async function classifyOne(file, rowIdx) {
 
     let splitData;
     try {
-      const res = await fetch('/api/travelers/classify-document.php', { method: 'POST', body: fd });
+      const res = await fetch(API_BASE + 'api/travelers/classify-document.php', { method: 'POST', body: fd });
       splitData = await res.json();
     } catch (err) {
       renderError(rowIdx, 'Split failed: ' + err.message);
@@ -415,7 +420,7 @@ async function classifyOne(file, rowIdx) {
       fd2.append('page_no', pageNo);
 
       try {
-        const res2 = await fetch('/api/travelers/classify-document.php', { method: 'POST', body: fd2 });
+        const res2 = await fetch(API_BASE + 'api/travelers/classify-document.php', { method: 'POST', body: fd2 });
         const doc  = await res2.json();
         if (!doc.success) { renderError(targetIdx, doc.message || 'Classify failed'); return; }
         pending.set(doc.token, { ...doc, _userPassportStatus: passportStatus });
@@ -436,7 +441,7 @@ async function classifyOne(file, rowIdx) {
     fd.append('passport_status', passportStatus);
 
     try {
-      const res  = await fetch('/api/travelers/classify-document.php', { method: 'POST', body: fd });
+      const res  = await fetch(API_BASE + 'api/travelers/classify-document.php', { method: 'POST', body: fd });
       const data = await res.json();
       if (!data.success) { renderError(rowIdx, data.message || 'Failed', data.duplicate, data.layer); return; }
       pending.set(data.token, { ...data, _userPassportStatus: passportStatus });
@@ -763,7 +768,7 @@ $commitBtn.addEventListener('click', async () => {
 
   let commitData;
   try {
-    const res = await fetch('/api/travelers/commit-documents.php', {
+    const res = await fetch(API_BASE + 'api/travelers/commit-documents.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ traveler_sys_id: TRAVELER_SYS_ID, items }),
@@ -788,7 +793,7 @@ $commitBtn.addEventListener('click', async () => {
     showStatus('Regenerating traveler summary...',
                `Calling Gemini with full traveler context (${commitData.committed} document${commitData.committed !== 1 ? 's' : ''} added)`);
     try {
-      const summaryRes  = await fetch('/api/travelers/regenerate-summary.php', {
+      const summaryRes  = await fetch(API_BASE + 'api/travelers/regenerate-summary.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

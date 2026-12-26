@@ -399,6 +399,8 @@ Document type guidance:
 
 For office_id and visiting_card, doc_data MUST include "designation" and "employer_name" when visible.
 
+"summary" requirements — this is NOT a generic document-type description. It MUST explicitly spell out every concrete, identifying or contact detail that is visible on the document and already present in doc_data — e.g. phone number(s), email, designation/job title, employer/company name, document number, address — written directly into the prose (not just "this is a visiting card for X, an employee of Y"). If a field is visible on the document, it must appear as a concrete value in the summary sentence, not be alluded to abstractly. Only omit a detail if it is genuinely not visible/extractable.
+
 Return ONLY a JSON object:
 {
   "doc_type": "<{$typeEnum}>",
@@ -410,7 +412,7 @@ Return ONLY a JSON object:
   "language": "<English|Bengali|Arabic|etc>",
   "confidence": <0.0 to 1.0>,
   "needs_review": <true|false>,
-  "summary": "<2-4 sentence narrative>",
+  "summary": "<2-4 sentence narrative that explicitly includes every concrete identifying/contact detail visible on the document — phone, email, designation, employer, document number, address, etc. — not just the document type>",
   "page_type": "<bio_page|visa_page|visa_stamp|entry_stamp|exit_stamp|nid_front|nid_back|other>",
   "country": "<country name or null>",
   "doc_data": { "<all structured fields>" }

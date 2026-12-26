@@ -85,7 +85,14 @@ try {
     }
 
     // Confirm traveler + read current value of this column AND meta_data
-    $stmt = $pdo->prepare("SELECT `{$column}` AS col, meta_data FROM travelers WHERE sys_id = ?");
+    // (2026-12-26, Bug B fix) also read `name` — see sync block below.
+    // (2026-12-26, Details<->Information sync project) also read
+    // `passport_info` — needed when $column is 'family_info', to merge
+    // father/mother/spouse name changes into the Details tab's passport
+    // card fields (see passportFamilySync block below). $column here is
+    // never literally 'passport_info' (that's routed to
+    // savePassportOrNidInfo() above), so this never double-selects a column.
+    $stmt = $pdo->prepare("SELECT `{$column}` AS col, meta_data, name, passport_info FROM travelers WHERE sys_id = ?");
     $stmt->execute([$travelerId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -121,18 +128,80 @@ try {
     // Append audit entry
     $metaDataJson = buildMetaData($row['meta_data'] ?? null, $_SESSION['user_name'] ?? 'system');
 
-    $stmt = $pdo->prepare("UPDATE travelers SET `{$column}` = :val, meta_data = :meta WHERE sys_id = :sid");
-    $stmt->execute([
+    // (2026-12-26, Bug B fix) personal_info.full_name is a JSON field inside
+    // this column, separate from the travelers.name column that st-details.php's
+    // header, show-travelers.php's list, and every other "traveler name" display
+    // actually reads. Previously saving Full Name here only ever touched this
+    // JSON blob, so the header/list never reflected the edit. When this save is
+    // for personal_info and includes a non-empty full_name that differs from
+    // the current travelers.name, sync that column too (logged to history so
+    // it's visible in the audit trail, same as any other field).
+    $nameSyncSql = '';
+    $nameSyncVal = null;
+    if ($column === 'personal_info' && array_key_exists('full_name', $updateData)) {
+        $newName = trim((string)($updateData['full_name'] ?? ''));
+        $oldName = (string)($row['name'] ?? '');
+        if ($newName !== '' && $newName !== $oldName) {
+            recordFieldHistory(
+                $pdo, $travelerId, 'name', 'name',
+                $oldName, $newName, 'update', 'manual_form',
+                null, null, $_SESSION['user_name'] ?? 'system'
+            );
+            $nameSyncSql = ', name = :name';
+            $nameSyncVal = $newName;
+        }
+    }
+
+    // (2026-12-26, Details<->Information sync project) family_info's
+    // familyMembers[] (split given/family name per relation) is a different
+    // SHAPE from the Details-tab passport card's flat father_name/mother_name
+    // /spouse_name strings, not just a different key — so this needs a
+    // join, not a plain copy. Propagate into passport_info.bio_info so the
+    // Details tab reflects the same family names without a reload.
+    $passportFamilySyncSql = '';
+    $passportFamilySyncVal = null;
+    if ($column === 'family_info') {
+        $flatNames = familyInfoToFlatNames($merged);
+        if (!empty($flatNames)) {
+            $passportInfoExisting = json_decode($row['passport_info'] ?? '[]', true);
+            if (!is_array($passportInfoExisting)) {
+                $passportInfoExisting = [];
+            }
+            if (empty($passportInfoExisting)) {
+                $passportInfoExisting = [[
+                    'page_type' => 'bio_page',
+                    'bio_info'  => [],
+                    '_metadata' => ['saved_at' => date('d-m-Y H:i:s'), 'created_by' => 'manual_edit'],
+                ]];
+            }
+            foreach ($flatNames as $fieldKey => $value) {
+                $passportInfoExisting[0]['bio_info'][$fieldKey] = $value;
+            }
+            $passportFamilySyncSql = ', passport_info = :passport_info';
+            $passportFamilySyncVal = json_encode($passportInfoExisting, JSON_UNESCAPED_UNICODE);
+        }
+    }
+
+    $stmt = $pdo->prepare("UPDATE travelers SET `{$column}` = :val, meta_data = :meta{$nameSyncSql}{$passportFamilySyncSql} WHERE sys_id = :sid");
+    $params = [
         ':val'  => json_encode($merged, JSON_UNESCAPED_UNICODE),
         ':meta' => $metaDataJson,
         ':sid'  => $travelerId,
-    ]);
+    ];
+    if ($nameSyncSql !== '') {
+        $params[':name'] = $nameSyncVal;
+    }
+    if ($passportFamilySyncSql !== '') {
+        $params[':passport_info'] = $passportFamilySyncVal;
+    }
+    $stmt->execute($params);
 
     echo json_encode([
         'success'  => true,
         'message'  => ucfirst(str_replace('_', ' ', $category)) . ' saved',
         'category' => $category,
         'data'     => $merged,
+        'details_tab_sync' => ($column === 'family_info') ? familyInfoToFlatNames($merged) : null,
     ], JSON_UNESCAPED_UNICODE);
 
 } catch (Exception $e) {
@@ -156,7 +225,7 @@ try {
  */
 function savePassportOrNidInfo(PDO $pdo, string $travelerId, string $column, $updateData): array
 {
-    $stmt = $pdo->prepare("SELECT `{$column}` AS col, meta_data FROM travelers WHERE sys_id = ?");
+    $stmt = $pdo->prepare("SELECT `{$column}` AS col, meta_data, name, passport_no, nid_no, date_of_birth FROM travelers WHERE sys_id = ?");
     $stmt->execute([$travelerId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) {
@@ -200,8 +269,31 @@ function savePassportOrNidInfo(PDO $pdo, string $travelerId, string $column, $up
         $currentBio = $existing[0]['nid_info'] ?? ($existing[0]['bio_info'] ?? []);
     }
 
+    // (2026-12-26, Details<->Information sync project) the wizard sends its
+    // OWN key names (pp_number, pp_given_name, pp_gender, nid_number, ...).
+    // Previously these were stored under those wizard-specific keys, side by
+    // side with (and never touching) the Details tab's differently-named
+    // keys for the exact same logical fields in this same bio_info object —
+    // silently divergent data. Translate to the canonical (Details-tab) key
+    // names BEFORE diffing/storing, so there's only ever one key per field
+    // and both tabs now genuinely share the same value.
+    $rawUpdateData = is_array($updateData) ? $updateData : [];
+    $canonicalIncoming = ($column === 'passport_info')
+        ? syncWizardKeysToPassportFields($rawUpdateData)
+        : syncWizardKeysToNidFields($rawUpdateData);
+    // Any incoming field the map doesn't recognize (e.g. future wizard-only
+    // fields) still passes through under its own name, same as before.
+    foreach ($rawUpdateData as $k => $v) {
+        $recognized = ($column === 'passport_info')
+            ? in_array($k, PASSPORT_CANONICAL_MAP, true) || $k === 'pp_gender'
+            : in_array($k, NID_CANONICAL_MAP, true);
+        if (!$recognized && !array_key_exists($k, $canonicalIncoming)) {
+            $canonicalIncoming[$k] = $v;
+        }
+    }
+
     $currentFlat  = flattenAssoc($currentBio);
-    $incomingFlat = flattenAssoc(is_array($updateData) ? $updateData : []);
+    $incomingFlat = flattenAssoc($canonicalIncoming);
 
     // Manual-form edits are never blocked as conflicts (see
     // classifyFieldChange: sourceType !== 'document_commit' -> always
@@ -214,32 +306,72 @@ function savePassportOrNidInfo(PDO $pdo, string $travelerId, string $column, $up
 
     $mergedBio = applyFlatToNested($currentBio, $diff['applied']);
 
+    // (2026-12-26, Details<->Information sync project) header-badge columns:
+    // same fix as update.php — keep travelers.passport_no / nid_no / name /
+    // date_of_birth in sync regardless of which tab the edit came from.
+    $headerSyncSql = '';
+    $headerSyncParams = [];
+
     if ($column === 'passport_info') {
         $existing[$idx]['bio_info'] = $mergedBio;
         if (isset($mergedBio['passport_number'])) {
             $existing[$idx]['doc_number'] = $mergedBio['passport_number'];
+            if ($mergedBio['passport_number'] !== ($row['passport_no'] ?? null)) {
+                $headerSyncSql .= ', passport_no = :passport_no';
+                $headerSyncParams[':passport_no'] = $mergedBio['passport_number'];
+            }
+        }
+        if (isset($diff['applied']['date_of_birth']) && $diff['applied']['date_of_birth'] !== ($row['date_of_birth'] ?? null)) {
+            $headerSyncSql .= ', date_of_birth = :dob';
+            $headerSyncParams[':dob'] = $diff['applied']['date_of_birth'];
+        }
+        if (isset($diff['applied']['full_name'])) {
+            $newName = trim((string)$diff['applied']['full_name']);
+            $oldName = (string)($row['name'] ?? '');
+            if ($newName !== '' && $newName !== $oldName) {
+                recordFieldHistory(
+                    $pdo, $travelerId, 'name', 'name',
+                    $oldName, $newName, 'update', 'manual_form',
+                    null, null, $_SESSION['user_name'] ?? 'system'
+                );
+                $headerSyncSql .= ', name = :name';
+                $headerSyncParams[':name'] = $newName;
+            }
         }
     } else {
         $existing[0]['nid_info'] = $mergedBio;
         $existing[0]['bio_info'] = $mergedBio;
-        if (isset($mergedBio['nid_number'])) {
-            $existing[0]['doc_number'] = $mergedBio['nid_number'];
+        if (isset($mergedBio['national_id'])) {
+            $existing[0]['doc_number'] = $mergedBio['national_id'];
+            if ($mergedBio['national_id'] !== ($row['nid_no'] ?? null)) {
+                $headerSyncSql .= ', nid_no = :nid_no';
+                $headerSyncParams[':nid_no'] = $mergedBio['national_id'];
+            }
         }
     }
 
+    // (2026-12-26, Details<->Information sync project) translate the applied
+    // canonical changes back into Details-tab field names for the live-DOM-
+    // update response (Details tab uses the same key names as storage, so
+    // this is close to a pass-through, but keeps the response shape explicit
+    // and future-proof if Details-tab keys ever diverge from canonical).
+    $detailsTabFieldsForClient = $diff['applied'];
+
     $metaDataJson = buildMetaData($row['meta_data'] ?? null, $_SESSION['user_name'] ?? 'system');
 
-    $pdo->prepare("UPDATE travelers SET `{$column}` = :val, meta_data = :meta WHERE sys_id = :sid")
-        ->execute([
-            ':val'  => json_encode($existing, JSON_UNESCAPED_UNICODE),
-            ':meta' => $metaDataJson,
-            ':sid'  => $travelerId,
-        ]);
+    $stmt = $pdo->prepare("UPDATE travelers SET `{$column}` = :val, meta_data = :meta{$headerSyncSql} WHERE sys_id = :sid");
+    $params = array_merge([
+        ':val'  => json_encode($existing, JSON_UNESCAPED_UNICODE),
+        ':meta' => $metaDataJson,
+        ':sid'  => $travelerId,
+    ], $headerSyncParams);
+    $stmt->execute($params);
 
     return [
         'success'  => true,
         'message'  => ($column === 'passport_info' ? 'Passport info' : 'NID info') . ' saved',
         'category' => $column,
         'data'     => $mergedBio,
+        'details_tab_sync' => $detailsTabFieldsForClient,
     ];
 }
