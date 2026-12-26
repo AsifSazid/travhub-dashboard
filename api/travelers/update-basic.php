@@ -14,6 +14,12 @@ require_once '../../server/api_bootstrap.php';
 // (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
 requireApiLogin();
 require_once '../../server/db_connection.php';
+require_once '../../server/generate_meta_data.php';
+// (2026-12-26, Issue #12) unify audit logging with update.php/update_info.php
+// via buildMetaData() instead of the ad-hoc meta_data.audit_log[] format,
+// and route personal/family/employment merges through the shared
+// field-history logger — see server/info_merge.php.
+require_once '../../server/info_merge.php';
 header('Content-Type: application/json');
 
 function ubErr(string $msg): never {
@@ -36,25 +42,27 @@ try {
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) ubErr('Traveler not found');
 
-    $meta = json_decode($row['meta_data'] ?? '{}', true) ?: [];
-
-    // Append audit log
+    // (2026-12-26, Issue #12) replaced the ad-hoc meta_data.audit_log[]
+    // free-text array with the same buildMetaData() helper that
+    // update.php/update_info.php use, so every writer of travelers.meta_data
+    // produces the same {created_by_date, updated_by_date[]} shape instead
+    // of three mutually-inconsistent formats. The audit_note (if given) is
+    // still recorded — as a field-history row on a synthetic 'note' path —
+    // so it isn't lost.
     $auditNote = trim($body['audit_note'] ?? '');
     if ($auditNote) {
-        if (!isset($meta['audit_log'])) $meta['audit_log'] = [];
-        $meta['audit_log'][] = [
-            'note' => $auditNote,
-            'at'   => date('Y-m-d H:i:s'),
-        ];
-        // Keep last 20 entries
-        if (count($meta['audit_log']) > 20) {
-            $meta['audit_log'] = array_slice($meta['audit_log'], -20);
-        }
+        recordFieldHistory(
+            $pdo, $sysId, 'meta_data', 'audit_note',
+            null, $auditNote, 'update', 'manual_form',
+            null, null, $_SESSION['user_name'] ?? 'system'
+        );
     }
+
+    $metaDataJson = buildMetaData($row['meta_data'] ?? null, $_SESSION['user_name'] ?? 'system');
 
     // Build update fields
     $updates = ['meta_data = ?'];
-    $params  = [json_encode($meta, JSON_UNESCAPED_UNICODE)];
+    $params  = [$metaDataJson];
 
     if (!empty($body['address'])) {
         $updates[] = 'address = ?';
@@ -77,7 +85,12 @@ try {
         $stmt = $pdo->prepare("SELECT personal_info FROM travelers WHERE sys_id = ?");
         $stmt->execute([$sysId]);
         $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
-        $merged = array_merge($existing, json_decode($body['personal_info'], true) ?: []);
+        $incoming = json_decode($body['personal_info'], true) ?: [];
+        diffAndClassifyBatch(
+            $pdo, $sysId, 'personal_info', flattenAssoc($existing), flattenAssoc($incoming),
+            'manual_form', null, null, null, $_SESSION['user_name'] ?? 'system'
+        );
+        $merged = array_merge($existing, $incoming);
         $updates[] = 'personal_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);
     }
@@ -85,7 +98,12 @@ try {
         $stmt = $pdo->prepare("SELECT family_info FROM travelers WHERE sys_id = ?");
         $stmt->execute([$sysId]);
         $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
-        $merged = array_merge($existing, json_decode($body['family_info'], true) ?: []);
+        $incoming = json_decode($body['family_info'], true) ?: [];
+        diffAndClassifyBatch(
+            $pdo, $sysId, 'family_info', flattenAssoc($existing), flattenAssoc($incoming),
+            'manual_form', null, null, null, $_SESSION['user_name'] ?? 'system'
+        );
+        $merged = array_merge($existing, $incoming);
         $updates[] = 'family_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);
     }
@@ -93,7 +111,12 @@ try {
         $stmt = $pdo->prepare("SELECT employment_info FROM travelers WHERE sys_id = ?");
         $stmt->execute([$sysId]);
         $existing = json_decode($stmt->fetchColumn() ?: '{}', true) ?: [];
-        $merged = array_merge($existing, json_decode($body['employment_info'], true) ?: []);
+        $incoming = json_decode($body['employment_info'], true) ?: [];
+        diffAndClassifyBatch(
+            $pdo, $sysId, 'employment_info', flattenAssoc($existing), flattenAssoc($incoming),
+            'manual_form', null, null, null, $_SESSION['user_name'] ?? 'system'
+        );
+        $merged = array_merge($existing, $incoming);
         $updates[] = 'employment_info = ?';
         $params[]  = json_encode($merged, JSON_UNESCAPED_UNICODE);
     }

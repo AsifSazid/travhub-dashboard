@@ -821,6 +821,19 @@ $commitBtn.addEventListener('click', async () => {
   }
   alert(msg);
 
+  // (2026-12-26, Feature F1) a document's doc_number conflicted with the
+  // traveler's current value and the WHOLE item was blocked (strict block —
+  // no SMB upload, no DB row for that item) until the user Accepts/Rejects
+  // it from the Information tab. Route there directly with show_conflicts=1
+  // so the compare-UI opens immediately (the synchronous half of the "dual
+  // UI" — the badge there covers the asynchronous half for later).
+  if (commitData.has_conflicts) {
+    setTimeout(() => {
+      location.href = `st-informations.php?traveler_id=${TRAVELER_SYS_ID}&show_conflicts=1`;
+    }, 500);
+    return;
+  }
+
   setTimeout(() => {
     location.href = `show-travelers.php?traveler_id=${TRAVELER_SYS_ID}`;
   }, 500);

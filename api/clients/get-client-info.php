@@ -1,5 +1,6 @@
 <?php
 
+session_start();
 require '../../server/db_connection.php';
 
 header('Content-Type: application/json'); // Tell the client this is JSON

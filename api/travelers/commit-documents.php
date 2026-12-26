@@ -31,6 +31,9 @@ require_once '../../server/db_connection.php';
 require_once '../../server/sys_id_generator_v2.php';
 require_once '../../server/live_storage.php';  // OMV_SMB_Manager
 require_once '../../server/make-smb-dir.php';  // makeSMBDir
+// (2026-12-26, Issue #12 / Bug A / Feature F1) shared field-history +
+// conflict-detection logic — see server/info_merge.php for the full design.
+require_once '../../server/info_merge.php';
 date_default_timezone_set('Asia/Dhaka');
 
 ini_set('display_errors', 0);
@@ -69,16 +72,24 @@ foreach ($regStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
 }
 
 // ── Process each item ────────────────────────────────────────────────────────
+// (2026-12-26, Feature F1) each commit call gets one batch id so history rows
+// can be traced back to "which upload batch produced this change"
+$commitBatchId = generateHistoryUuid();
+
 $results      = [];
 $committed    = 0;
 $summaryDirty = false;
+$hasConflicts = false;
 
 foreach ($items as $item) {
-    $result = processItem($pdo, $traveler, $registry, $item);
+    $result = processItem($pdo, $traveler, $registry, $item, $commitBatchId);
     $results[] = $result;
     if ($result['success']) {
         $committed++;
         $summaryDirty = true;
+    }
+    if (!empty($result['blocked_conflict'])) {
+        $hasConflicts = true;
     }
 }
 
@@ -92,6 +103,7 @@ jsonOut([
     'total'           => count($items),
     'results'         => $results,
     'summary_dirty'   => $summaryDirty,
+    'has_conflicts'   => $hasConflicts,
     'pending_trigger' => $summaryDirty
         ? "{$committed} document" . ($committed > 1 ? 's' : '') . " uploaded"
         : null,
@@ -101,7 +113,7 @@ jsonOut([
 // ════════════════════════════════════════════════════════════════════════════
 // processItem — একটা item process করো
 // ════════════════════════════════════════════════════════════════════════════
-function processItem(PDO $pdo, array $traveler, array $registry, array $item): array
+function processItem(PDO $pdo, array $traveler, array $registry, array $item, string $commitBatchId): array
 {
     $token = trim($item['token'] ?? '');
     if (!$token) {
@@ -182,6 +194,63 @@ function processItem(PDO $pdo, array $traveler, array $registry, array $item): a
             $filenameStem = "previous_passport_bio_page_p{$prevIndex}";
         } else {
             $filenameStem = 'current_passport_bio_page';
+        }
+    }
+
+    // ── F1 pre-flight conflict check (strict block) ─────────────────────────
+    // doc_number (passport/nid) vs. currently stored value — if a genuine
+    // conflict is detected (not a renewal), the WHOLE item is blocked here:
+    // no SMB upload, no traveler_documents row, no travelers.{column} write.
+    // The conflict is logged as 'conflict_pending' so the user can resolve
+    // it later from st-informations.php (badge + compare UI), and the
+    // user can re-commit this same token after resolving.
+    $travelerCol = $reg['updates_traveler_column'] ?? null;
+    if (($travelerCol === 'passport_info' || $travelerCol === 'nid_info') && $docNumber) {
+        $currentExpiry = null;
+        if ($travelerCol === 'passport_info') {
+            $existingPassports = json_decode($traveler['passport_info'] ?? '[]', true) ?: [];
+            $currentPassport = null;
+            foreach ($existingPassports as $p) {
+                if (($p['page_type'] ?? '') === 'current') { $currentPassport = $p; break; }
+            }
+            $currentDocNumber = $currentPassport['doc_number'] ?? ($currentPassport['bio_info']['passport_number'] ?? null);
+            $currentExpiry    = $currentPassport['bio_info']['expiry_date'] ?? null;
+        } else {
+            $existingNid = json_decode($traveler['nid_info'] ?? '[]', true) ?: [];
+            $currentDocNumber = $existingNid[0]['doc_number'] ?? ($existingNid[0]['nid_info']['nid_number'] ?? null);
+        }
+
+        if (!empty($currentDocNumber) && (string)$currentDocNumber !== (string)$docNumber) {
+            $changeType = classifyFieldChange(
+                $travelerCol, 'doc_number', $currentDocNumber, $docNumber,
+                'document_commit', $currentExpiry
+            );
+
+            if ($changeType === 'conflict_pending') {
+                recordFieldHistory(
+                    $pdo, $traveler['sys_id'], $travelerCol, 'doc_number',
+                    $currentDocNumber, $docNumber, 'conflict_pending', 'document_commit',
+                    $commitBatchId, $docType, $_SESSION['user_name'] ?? 'system'
+                );
+
+                return [
+                    'success'          => false,
+                    'token'            => $token,
+                    'blocked_conflict' => true,
+                    'message'          => ucfirst(str_replace('_info', '', $travelerCol))
+                        . ' number differs from the current value on file ('
+                        . "{$currentDocNumber} → {$docNumber}) — accept or reject this change "
+                        . 'from the traveler\'s Information tab before this document can be saved.',
+                ];
+            }
+            // 'renewal' -> falls through, proceeds normally; passportStatus/
+            // demoteOldPassport logic below already handles renewal demotion.
+            // Log it as a 'renewal' history row either way for the audit trail.
+            recordFieldHistory(
+                $pdo, $traveler['sys_id'], $travelerCol, 'doc_number',
+                $currentDocNumber, $docNumber, $changeType, 'document_commit',
+                $commitBatchId, $docType, $_SESSION['user_name'] ?? 'system'
+            );
         }
     }
 
@@ -287,14 +356,15 @@ function processItem(PDO $pdo, array $traveler, array $registry, array $item): a
 
     // ── travelers table mirror update ────────────────────────────────────────
     // doc_type_registry.updates_traveler_column অনুযায়ী
-    $travelerCol = $reg['updates_traveler_column'] ?? null;
     if ($travelerCol === 'passport_info' || $travelerCol === 'nid_info') {
         // Passport/NID — complex current/previous demote logic
         updateTravelerColumn($pdo, $traveler, $travelerCol, $docType, $docData, $docNumber,
-                             $passportStatus, $approveBioUpdate, $approvedBioFields);
+                             $passportStatus, $approveBioUpdate, $approvedBioFields,
+                             $commitBatchId, $docType);
     } elseif ($travelerCol) {
         // employment_info, educational_info ইত্যাদি — সহজ append (multi-entry history)
-        appendTravelerInfoEntry($pdo, $traveler, $travelerCol, $docType, $docData, $docNumber, $issueDate, $expiryDate);
+        appendTravelerInfoEntry($pdo, $traveler, $travelerCol, $docType, $docData, $docNumber, $issueDate, $expiryDate,
+                                $commitBatchId);
     }
 
     // ── Passport renewal: পুরানো passport demote করো ────────────────────────
@@ -494,13 +564,53 @@ function updateTravelerColumn(
     string $docNumber,
     ?string $passportStatus,
     bool   $approveBioUpdate,
-    array  $approvedBioFields
+    array  $approvedBioFields,
+    string $commitBatchId = '',
+    string $sourceDocType = ''
 ): void {
     if (!$docData) return;
 
     $existing = json_decode($traveler[$column] ?? '[]', true) ?: [];
 
-    // New entry তৈরি করো
+    // (2026-12-26, Bug A fix) NID previously did a wholesale `$existing =
+    // [$newEntry]` replace, silently destroying any manually-entered NID
+    // bio fields that weren't part of this document's extracted data. Now
+    // we MERGE the new doc_data onto the existing bio_info (document fields
+    // win on conflict, since this path only runs after the F1 pre-flight
+    // check above has already cleared doc_number conflicts), and log every
+    // changed field to traveler_field_history for the audit trail.
+    if ($column === 'nid_info') {
+        $currentEntry = $existing[0] ?? ['nid_info' => []];
+        $currentBio   = $currentEntry['nid_info'] ?? ($currentEntry['bio_info'] ?? []);
+
+        $currentFlat  = flattenAssoc($currentBio);
+        $incomingFlat = flattenAssoc($docData);
+        $diff = diffAndClassifyBatch(
+            $pdo, $traveler['sys_id'], 'nid_info',
+            $currentFlat, $incomingFlat, 'document_commit',
+            $commitBatchId ?: null, $sourceDocType ?: $docType, null,
+            $_SESSION['user_name'] ?? 'system'
+        );
+
+        $mergedBio = applyFlatToNested($currentBio, $diff['applied']);
+
+        $newEntry = [
+            'page_type'  => 'primary',
+            'doc_number' => $docNumber ?: ($currentEntry['doc_number'] ?? ''),
+            'nid_info'   => $mergedBio,
+            'bio_info'   => $mergedBio, // kept for any reader expecting bio_info shape
+            '_metadata'  => [
+                'uploaded_at' => date('Y-m-d H:i:s'),
+                'source'      => 'smart_upload',
+            ],
+        ];
+
+        $pdo->prepare("UPDATE travelers SET `{$column}` = ? WHERE sys_id = ?")
+            ->execute([json_encode([$newEntry], JSON_UNESCAPED_UNICODE), $traveler['sys_id']]);
+        return;
+    }
+
+    // New entry তৈরি করো (passport path, unchanged shape)
     $newEntry = [
         'page_type'  => $docType === 'passport' ? ($passportStatus ?? 'current') : 'primary',
         'doc_number' => $docNumber,
@@ -513,6 +623,26 @@ function updateTravelerColumn(
 
     if ($docType === 'passport') {
         if ($passportStatus === 'current') {
+            // (2026-12-26) log passport bio_info field changes (date_of_birth,
+            // name, etc.) to the history table for audit purposes, even though
+            // these fields don't block the commit (only doc_number does, via
+            // the pre-flight check above).
+            $priorCurrent = null;
+            foreach ($existing as $e0) {
+                if (($e0['page_type'] ?? '') === 'current') { $priorCurrent = $e0; break; }
+            }
+            if ($priorCurrent) {
+                $currentFlat  = flattenAssoc($priorCurrent['bio_info'] ?? []);
+                $incomingFlat = flattenAssoc($docData);
+                diffAndClassifyBatch(
+                    $pdo, $traveler['sys_id'], 'passport_info',
+                    $currentFlat, $incomingFlat, 'document_commit',
+                    $commitBatchId ?: null, $sourceDocType ?: $docType,
+                    $priorCurrent['bio_info']['expiry_date'] ?? null,
+                    $_SESSION['user_name'] ?? 'system'
+                );
+            }
+
             // আগের current গুলো previous এ নামাও
             foreach ($existing as &$e) {
                 if (($e['page_type'] ?? '') === 'current') {
@@ -578,7 +708,8 @@ function appendTravelerInfoEntry(
     array  $docData,
     string $docNumber,
     string $issueDate,
-    string $expiryDate
+    string $expiryDate,
+    string $commitBatchId = ''
 ): void {
     if (!$docData) return; // Gemini structured data না পেলে update করার কিছু নেই
 
@@ -606,8 +737,26 @@ function appendTravelerInfoEntry(
         ]);
         if (!$newValue) return;
 
+        // (2026-12-26, Bug A fix) this used to wholesale-overwrite
+        // employment_info with only the fields extracted from THIS document,
+        // silently discarding any other manually-entered employment fields
+        // (e.g. income, employer_address) that weren't part of this doc.
+        // Now we merge onto the existing value and log the diff.
+        $existingFlat = flattenAssoc(json_decode($traveler['employment_info'] ?? '{}', true) ?: []);
+        $incomingFlat = flattenAssoc($newValue);
+        $diff = diffAndClassifyBatch(
+            $pdo, $traveler['sys_id'], 'employment_info',
+            $existingFlat, $incomingFlat, 'document_commit',
+            $commitBatchId ?: null, $docType, null,
+            $_SESSION['user_name'] ?? 'system'
+        );
+        $merged = applyFlatToNested(
+            json_decode($traveler['employment_info'] ?? '{}', true) ?: [],
+            $diff['applied']
+        );
+
         $pdo->prepare("UPDATE travelers SET `employment_info` = ? WHERE sys_id = ?")
-            ->execute([json_encode($newValue, JSON_UNESCAPED_UNICODE), $traveler['sys_id']]);
+            ->execute([json_encode($merged, JSON_UNESCAPED_UNICODE), $traveler['sys_id']]);
 
     } elseif ($column === 'educational_info') {
         // একইভাবে educational_info-তেও common key-variant fallback

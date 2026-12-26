@@ -9,6 +9,11 @@ require_once '../../server/api_bootstrap.php';
 requireApiLogin();
 
 require '../../server/db_connection.php';
+require_once '../../server/generate_meta_data.php';
+// (2026-12-26, Issue #12) unify audit logging with update_info.php via
+// buildMetaData(), and route passport/nid writes through the shared
+// field-history logger — see server/info_merge.php.
+require_once '../../server/info_merge.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -140,16 +145,16 @@ function updateAddress($pdo, $travelerId, $data) {
  * Update passport information
  */
 function updatePassportInfo($pdo, $travelerId, $data) {
-    $stmt = $pdo->prepare("SELECT passport_info FROM travelers WHERE sys_id = ?");
+    $stmt = $pdo->prepare("SELECT passport_info, meta_data FROM travelers WHERE sys_id = ?");
     $stmt->execute([$travelerId]);
     $current = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$current) {
         throw new Exception('Traveler not found');
     }
-    
+
     $passportInfo = json_decode($current['passport_info'] ?? '[]', true) ?: [];
-    
+
     if (empty($passportInfo)) {
         $passportInfo = [
             [
@@ -162,7 +167,7 @@ function updatePassportInfo($pdo, $travelerId, $data) {
             ]
         ];
     }
-    
+
     // Handle emergency contact separately as nested object
     if (isset($data['emergency_contact'])) {
         if (!isset($passportInfo[0]['bio_info']['emergency_contact'])) {
@@ -179,39 +184,55 @@ function updatePassportInfo($pdo, $travelerId, $data) {
         );
         unset($data['emergency_contact']);
     }
-    
+
+    // (2026-12-26, Issue #12) log every changed field to the shared history
+    // table — this endpoint previously had ZERO audit logging at all.
+    $currentFlat  = flattenAssoc($passportInfo[0]['bio_info'] ?? []);
+    $incomingFlat = flattenAssoc($data);
+    diffAndClassifyBatch(
+        $pdo, $travelerId, 'passport_info', $currentFlat, $incomingFlat,
+        'manual_form', null, null,
+        $passportInfo[0]['bio_info']['expiry_date'] ?? null,
+        $_SESSION['user_name'] ?? 'system'
+    );
+
     // Update other passport fields
     foreach ($data as $key => $value) {
         $passportInfo[0]['bio_info'][$key] = $value;
     }
-    
+
     // Update _metadata
     $passportInfo[0]['_metadata']['updated_at'] = date('d-m-Y H:i:s');
-    
+
     // Also update passport_no in travelers table if passport_number changed
     if (isset($data['passport_number'])) {
         $stmt2 = $pdo->prepare("UPDATE travelers SET passport_no = ? WHERE sys_id = ?");
         $stmt2->execute([$data['passport_number'], $travelerId]);
     }
-    
-    $stmt = $pdo->prepare("UPDATE travelers SET passport_info = ? WHERE sys_id = ?");
-    $stmt->execute([json_encode($passportInfo), $travelerId]);
+
+    // (2026-12-26, Issue #12) write meta_data via the same buildMetaData()
+    // helper that update_info.php uses, so every endpoint's audit trail has
+    // the same shape.
+    $metaDataJson = buildMetaData($current['meta_data'] ?? null, $_SESSION['user_name'] ?? 'system');
+
+    $stmt = $pdo->prepare("UPDATE travelers SET passport_info = ?, meta_data = ? WHERE sys_id = ?");
+    $stmt->execute([json_encode($passportInfo), $metaDataJson, $travelerId]);
 }
 
 /**
  * Update NID information
  */
 function updateNidInfo($pdo, $travelerId, $data) {
-    $stmt = $pdo->prepare("SELECT nid_info FROM travelers WHERE sys_id = ?");
+    $stmt = $pdo->prepare("SELECT nid_info, meta_data FROM travelers WHERE sys_id = ?");
     $stmt->execute([$travelerId]);
     $current = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     if (!$current) {
         throw new Exception('Traveler not found');
     }
-    
+
     $nidInfo = json_decode($current['nid_info'] ?? '[]', true) ?: [];
-    
+
     if (empty($nidInfo)) {
         $nidInfo = [
             [
@@ -224,20 +245,31 @@ function updateNidInfo($pdo, $travelerId, $data) {
             ]
         ];
     }
-    
+
+    // (2026-12-26, Issue #12) log every changed field to the shared history
+    // table — this endpoint previously had ZERO audit logging at all.
+    $currentFlat  = flattenAssoc($nidInfo[0]['nid_info'] ?? []);
+    $incomingFlat = flattenAssoc($data);
+    diffAndClassifyBatch(
+        $pdo, $travelerId, 'nid_info', $currentFlat, $incomingFlat,
+        'manual_form', null, null, null, $_SESSION['user_name'] ?? 'system'
+    );
+
     foreach ($data as $key => $value) {
         $nidInfo[0]['nid_info'][$key] = $value;
     }
-    
+
     $nidInfo[0]['_metadata']['updated_at'] = date('d-m-Y H:i:s');
-    
+
     // Also update nid_no in travelers table if nid_number changed
     if (isset($data['nid_number'])) {
         $stmt2 = $pdo->prepare("UPDATE travelers SET nid_no = ? WHERE sys_id = ?");
         $stmt2->execute([$data['nid_number'], $travelerId]);
     }
-    
-    $stmt = $pdo->prepare("UPDATE travelers SET nid_info = ? WHERE sys_id = ?");
-    $stmt->execute([json_encode($nidInfo), $travelerId]);
+
+    $metaDataJson = buildMetaData($current['meta_data'] ?? null, $_SESSION['user_name'] ?? 'system');
+
+    $stmt = $pdo->prepare("UPDATE travelers SET nid_info = ?, meta_data = ? WHERE sys_id = ?");
+    $stmt->execute([json_encode($nidInfo), $metaDataJson, $travelerId]);
 }
 ?>

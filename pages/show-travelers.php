@@ -147,7 +147,7 @@ $travelerId = $_GET['traveler_id'] ?? $_GET['id'];
                     <!-- Information Tab -->
                     <div id="information" class="tab-content h-full overflow-y-auto">
                         <div class="pr-2">
-                            <?php include('tp-combine-form.php') ?> <!-- tp means Traveller Profile -->
+                            <?php include('st-informations.php') ?> <!-- tp means Traveller Profile -->
                         </div>
                     </div>
 
