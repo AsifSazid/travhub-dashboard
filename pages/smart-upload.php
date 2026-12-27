@@ -400,6 +400,15 @@ async function classifyOne(file, rowIdx) {
       return;
     }
 
+    // (2026-12-27, Feature F4) ৪ page-এর বেশি হলে split action নিজেই একটা
+    // async job তৈরি করে ফেলেছে (classify_jobs row) — browser-driven per-page
+    // loop না চালিয়ে এখন poll করে progress দেখাতে হবে।
+    if (splitData.type === 'pdf_async') {
+      renderAsyncJobCard(rowIdx, splitData.job_id, file.name, splitData.total_pages);
+      pollAsyncJob(splitData.job_id, rowIdx, file.name, passportStatus);
+      return;
+    }
+
     const pageTokens = splitData.page_tokens || [];
     if (!pageTokens.length) {
       renderError(rowIdx, 'No pages found in PDF');
@@ -449,6 +458,71 @@ async function classifyOne(file, rowIdx) {
     } catch (err) {
       renderError(rowIdx, err.message);
     }
+  }
+}
+
+// ============================================================================
+// Async job (Feature F4, 2026-12-27) — PDF > 4 pages: progress card + polling
+// ============================================================================
+function renderAsyncJobCard(idx, jobId, filename, totalPages) {
+  const card = document.getElementById(`card-${idx}`);
+  if (!card) return;
+  card.id = `card-${idx}`;
+  card.dataset.jobId = jobId;
+  card.className = 'bg-blue-50 rounded-xl shadow-sm p-5 border border-blue-200';
+  card.innerHTML = `
+    <div class="flex items-center gap-3">
+      <span class="w-4 h-4 spinner text-blue-600"></span>
+      <div class="flex-1 min-w-0">
+        <div class="font-medium text-gray-900 truncate">${escapeHtml(filename)}</div>
+        <div class="text-xs text-blue-700 mt-1">${totalPages} page — ব্যাকগ্রাউন্ডে প্রসেস হচ্ছে (tab বন্ধ করলেও চলতে থাকবে)</div>
+        <div class="pj-progress-track w-full mt-2" style="background:#dbeafe;border-radius:9999px;overflow:hidden;height:6px;">
+          <div class="job-progress-fill" style="background:#3b82f6;height:100%;width:0%;transition:width 0.3s;"></div>
+        </div>
+        <div class="job-progress-label text-[11px] text-blue-600 mt-1">0/${totalPages} page</div>
+      </div>
+      <a href="processing-jobs.php" target="_blank" class="text-xs text-blue-600 hover:underline whitespace-nowrap">Dashboard-এ দেখুন</a>
+    </div>`;
+}
+
+async function pollAsyncJob(jobId, idx, filename, passportStatus) {
+  const card = document.getElementById(`card-${idx}`);
+  if (!card) return;
+
+  try {
+    const res = await fetch(API_BASE + 'api/travelers/job-status.php?job_id=' + encodeURIComponent(jobId));
+    const data = await res.json();
+
+    if (!data.success) {
+      renderError(idx, data.message || 'Job status check failed');
+      return;
+    }
+
+    if (data.status === 'pending' || data.status === 'processing') {
+      const fill = card.querySelector('.job-progress-fill');
+      const label = card.querySelector('.job-progress-label');
+      const pct = data.total_windows > 0 ? Math.round((data.current_window / data.total_windows) * 100) : 0;
+      if (fill) fill.style.width = pct + '%';
+      if (label) label.textContent = `${data.processed_pages}/${data.total_pages} page (${data.status === 'pending' ? 'queue-তে অপেক্ষমান' : 'চলছে'})`;
+      setTimeout(() => pollAsyncJob(jobId, idx, filename, passportStatus), 8000);
+      return;
+    }
+
+    if (data.status === 'failed') {
+      renderError(idx, 'Background processing failed: ' + (data.error_message || 'Unknown error'));
+      return;
+    }
+
+    // completed
+    const result = data.result || {};
+    if (!result.token) {
+      renderError(idx, 'Processing completed but no commit token was produced — contact admin');
+      return;
+    }
+    pending.set(result.token, { ...result, _userPassportStatus: passportStatus });
+    renderCard(idx, result);
+  } catch (err) {
+    setTimeout(() => pollAsyncJob(jobId, idx, filename, passportStatus), 10000); // network hiccup — retry later rather than giving up
   }
 }
 

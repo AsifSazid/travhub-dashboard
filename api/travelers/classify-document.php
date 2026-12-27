@@ -1,13 +1,28 @@
 <?php
 /**
  * FILE PATH: api/travelers/classify-document.php
+ *
+ * (2026-12-27, Feature F4) This file is also `require`-d by
+ * server/classify_worker.php (the CLI cron worker) to reuse
+ * buildClassifyPrompt()/callGeminiMultiImage()/formatDateForDb()/etc without
+ * duplicating them. The CLASSIFY_DOCUMENT_HTTP_ENTRY guard below makes sure
+ * the HTTP-dispatch block (handleSplit()/handleClassify(), which read
+ * $_POST/$_FILES and echo+exit) only runs for actual HTTP requests to this
+ * file — not when the worker includes it for its function definitions.
  */
+
+define('CLASSIFY_DOCUMENT_INCLUDED', true);
 
 require_once '../../server/api_bootstrap.php';
 // (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
-requireApiLogin();
+// (2026-12-27, Feature F4) skip when classify_worker.php (CLI) requires this
+// file just to reuse its functions — there is no HTTP session in a cron job.
+if (php_sapi_name() !== 'cli') {
+    requireApiLogin();
+}
 require_once '../../server/db_connection.php';
 require_once '../../server/upload_safety.php';
+require_once '../../server/classify_job_queue.php';
 date_default_timezone_set('Asia/Dhaka');
 
 ini_set('memory_limit', '512M');
@@ -42,14 +57,18 @@ function loadValidDocTypes(PDO $pdo): array {
 
 $VALID_DOC_TYPES = loadValidDocTypes($pdo);
 
-if (!$GEMINI_API_KEY) jsonError('Gemini API key not configured');
+// Only dispatch as an HTTP endpoint when actually invoked over HTTP (i.e. not
+// when classify_worker.php `require`s this file to reuse its functions).
+if (php_sapi_name() !== 'cli') {
+    if (!$GEMINI_API_KEY) jsonError('Gemini API key not configured');
 
-$action = $_POST['action'] ?? $_GET['action'] ?? 'classify';
+    $action = $_POST['action'] ?? $_GET['action'] ?? 'classify';
 
-if ($action === 'split') {
-    handleSplit();
-} else {
-    handleClassify();
+    if ($action === 'split') {
+        handleSplit();
+    } else {
+        handleClassify();
+    }
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -109,7 +128,6 @@ function handleSplit(): never
         jsonError("PDF-এ {$totalPages}টা page আছে, সর্বোচ্চ " . MAX_PDF_PAGES . "টা page সাপোর্ট করা হয়");
     }
 
-    $pageTokens = [];
     for ($i = 0; $i < $totalPages; $i++) {
         $imagick->setIteratorIndex($i);
         $imagick->setImageFormat('png');
@@ -118,17 +136,56 @@ function handleSplit(): never
 
         $pagePath = $batchDir . 'page_' . ($i + 1) . '.png';
         file_put_contents($pagePath, $imagick->getImageBlob());
-
-        $pageToken    = bin2hex(random_bytes(16));
-        $pageTokens[] = [$pageToken, $pagePath, $i + 1];
     }
     $imagick->clear();
     $imagick->destroy();
 
+    global $pdo;
+
+    // (2026-12-27, Feature F4) ৪ page-এর বেশি হলে browser-driven sync loop না
+    // চালিয়ে async job queue-তে পাঠানো হয় — page-image file গুলো আগের মতোই
+    // batchDir-এ staged থাকে (classify_worker.php cron দিয়ে পরে প্রসেস করবে)।
+    if ($totalPages > CLASSIFY_ASYNC_THRESHOLD) {
+        if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+        $travelerSysId = trim($_POST['traveler_sys_id'] ?? '');
+        $passportStatus = trim($_POST['passport_status'] ?? 'auto');
+        if (!$travelerSysId) {
+            jsonError('traveler_sys_id প্রয়োজন (async job তৈরির জন্য)');
+        }
+        $jobId = createClassifyJob(
+            $pdo,
+            $travelerSysId,
+            $_SESSION['user_id'] ?? null,
+            $_SESSION['user_name'] ?? null,
+            $origName,
+            $passportStatus,
+            $batchDir,
+            $totalPages
+        );
+
+        cleanupExpiredTokens($pdo);
+
+        echo json_encode([
+            'success'    => true,
+            'type'       => 'pdf_async',
+            'job_id'     => $jobId,
+            'total_pages'=> $totalPages,
+            'message'    => "{$totalPages} page-এর PDF — ব্যাকগ্রাউন্ডে প্রসেস হচ্ছে, Processing Jobs page থেকে progress দেখা যাবে।",
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    // ৪ page বা তার কম — এখনকার মতোই sync, browser-driven per-page flow।
+    $pageTokens = [];
+    for ($i = 0; $i < $totalPages; $i++) {
+        $pagePath = $batchDir . 'page_' . ($i + 1) . '.png';
+        $pageToken    = bin2hex(random_bytes(16));
+        $pageTokens[] = [$pageToken, $pagePath, $i + 1];
+    }
+
     // (2026-12-23, Issue #19 fix) split-only call-এও cleanup চালানো হচ্ছে, কারণ
     // orphan batch-folder শুধু classify হলেই cleanup হতো আগে — split করে কখনো
     // classify না করা user-দের folder আগে কখনো touch হতো না।
-    global $pdo;
     cleanupExpiredTokens($pdo);
 
     echo json_encode([
@@ -191,7 +248,7 @@ function handleClassify(): never
         jsonError('No image provided');
     }
 
-    $prompt = buildClassifyPrompt($traveler, $passportStatus);
+    $prompt = buildClassifyPrompt($traveler, $passportStatus, null);
     $result = callGemini($GEMINI_API_KEY, $GEMINI_MODEL, $b64, $mime, $prompt);
 
     if (!$result['success']) {
@@ -351,6 +408,81 @@ function callGemini(string $apiKey, string $model, string $b64, string $mime, st
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// callGeminiMultiImage — Feature F4 (2026-12-27): sends a WINDOW of pages
+// (<= CLASSIFY_WINDOW_SIZE images) in one Gemini call, used by
+// classify_worker.php for async jobs. Mirrors callGemini()'s retry/parsing
+// logic but with multiple inline_data parts.
+// $pageB64s: ordered list of ['b64' => ..., 'mime' => ...] for this window.
+// ════════════════════════════════════════════════════════════════════════════
+function callGeminiMultiImage(string $apiKey, string $model, array $pageB64s, string $prompt): array
+{
+    $parts = [['text' => $prompt]];
+    foreach ($pageB64s as $p) {
+        $parts[] = ['inline_data' => ['mime_type' => $p['mime'], 'data' => $p['b64']]];
+    }
+
+    $payload = json_encode([
+        'contents' => [['role' => 'user', 'parts' => $parts]],
+        'generationConfig' => [
+            'temperature'      => 0.1,
+            'maxOutputTokens'  => 8192,
+            'responseMimeType' => 'application/json',
+        ],
+    ], JSON_UNESCAPED_UNICODE);
+
+    $maxAttempts = 3;
+    $lastError   = '';
+
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent");
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT        => 60, // window has multiple images — more generous than single-page callGemini()'s 20s
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json', 'x-goog-api-key: ' . $apiKey],
+        ]);
+        $raw  = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err  = curl_error($ch);
+        curl_close($ch);
+
+        if (!$err && $code === 200) {
+            $body         = json_decode($raw, true);
+            $text         = $body['candidates'][0]['content']['parts'][0]['text'] ?? '';
+            $finishReason = $body['candidates'][0]['finishReason'] ?? '';
+            $data         = parseGeminiJson($text);
+
+            if ($data && !empty($data['doc_type'])) {
+                return ['success' => true, 'data' => $data];
+            }
+
+            $lastError = ($finishReason === 'MAX_TOKENS')
+                ? 'Gemini output truncated (MAX_TOKENS)'
+                : 'JSON parse failed: ' . substr($text, 0, 120);
+            error_log("[classify_worker] window attempt {$attempt}: {$lastError}");
+
+            if ($attempt === $maxAttempts) {
+                return ['success' => false, 'error' => $lastError];
+            }
+            continue;
+        }
+
+        $b = json_decode($raw, true);
+        $lastError = $err ?: ($b['error']['message'] ?? "HTTP {$code}");
+
+        $isRetryable = $err || $code >= 500 || $code === 0;
+        if (!$isRetryable || $attempt === $maxAttempts) {
+            return ['success' => false, 'error' => $lastError];
+        }
+        error_log("[classify_worker] window Gemini attempt {$attempt} failed ({$lastError}), retrying...");
+    }
+
+    return ['success' => false, 'error' => $lastError ?: 'Unknown Gemini error'];
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // parseGeminiJson
 // ════════════════════════════════════════════════════════════════════════════
 function parseGeminiJson(string $text): ?array
@@ -371,8 +503,13 @@ function parseGeminiJson(string $text): ?array
 
 // ════════════════════════════════════════════════════════════════════════════
 // buildClassifyPrompt — dynamic enum from DB
+// $carryForwardDocData: raw doc_data (assoc array) extracted from the
+// PREVIOUS sliding window, when this page is part of a multi-window async
+// job (Feature F4, 2026-12-27). Passed as JSON, not prose, so structured
+// fields (numbers, dates, names) don't get lossy-summarized away across
+// window boundaries. Null for the normal single-page sync path.
 // ════════════════════════════════════════════════════════════════════════════
-function buildClassifyPrompt(array $traveler, string $passportStatusHint): string
+function buildClassifyPrompt(array $traveler, string $passportStatusHint, ?array $carryForwardDocData): string
 {
     global $VALID_DOC_TYPES;
 
@@ -382,8 +519,21 @@ function buildClassifyPrompt(array $traveler, string $passportStatusHint): strin
     $name     = $traveler['name'];
     $typeEnum = implode('|', $VALID_DOC_TYPES);
 
+    $carryForwardBlock = '';
+    if ($carryForwardDocData !== null && $carryForwardDocData !== []) {
+        $carryJson = json_encode($carryForwardDocData, JSON_UNESCAPED_UNICODE);
+        $carryForwardBlock = <<<CARRY
+
+This document spans multiple pages, processed in overlapping windows. Here is the raw structured data (doc_data) already extracted from the PREVIOUS window (earlier pages of the SAME document):
+{$carryJson}
+
+The pages below CONTINUE this same document (one page is a repeated overlap page from the previous window, for continuity). Merge/extend the above data with what you see on these pages — do not restart from scratch, and keep values consistent across the page boundary (e.g. a running balance, a continuing narrative). Return the FULL merged doc_data (previous fields + anything new/updated from these pages), not just the new pages' fields.
+
+CARRY;
+    }
+
     return <<<PROMPT
-Analyze this document for traveler: {$name}. {$hint}
+Analyze this document for traveler: {$name}. {$hint}{$carryForwardBlock}
 
 Document type guidance:
 - "passport" — travel passport (bio page, photo page)
@@ -539,7 +689,26 @@ function cleanupExpiredTokens(PDO $pdo): void
     if (!$dirs) return;
     $now = time();
     $maxAgeSeconds = 7200;
+
+    // (2026-12-27, Feature F4) একটা batch-dir এখনো কোনো pending/processing
+    // classify_jobs row-এর batch_dir হতে পারে — large PDF, বেশি N-slot queue
+    // backlog, বা slow Gemini call-এ ২ ঘণ্টার বেশি সময়ও লাগতে পারে। সেই
+    // dir-গুলোকে mtime-ভিত্তিক age cleanup থেকে বাদ দেওয়া হচ্ছে, নাহলে
+    // classify_worker.php চলতে চলতে নিজের page-image file হারিয়ে ফেলতে পারতো।
+    $activeDirs = [];
+    try {
+        $stmt = $pdo->query("SELECT batch_dir FROM classify_jobs WHERE status IN ('pending','processing')");
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $d) {
+            $activeDirs[rtrim($d, '/')] = true;
+        }
+    } catch (Throwable $e) {
+        // classify_jobs টেবিল না থাকলে (migration এখনো run হয়নি) চুপচাপ এগিয়ে যাও —
+        // পুরনো আচরণ (সব old dir cleanup) বজায় থাকবে।
+    }
+
     foreach ($dirs as $dir) {
+        if (isset($activeDirs[rtrim($dir, '/')])) continue; // এখনো active job ব্যবহার করছে, skip
+
         // dir এর নিজের mtime না, ভিতরের সবচেয়ে নতুন file-এর mtime দেখা ভালো —
         // কিন্তু simplicity এর জন্য dir mtime-ই যথেষ্ট, কারণ এই dir এ write হওয়ার
         // পর আর কিছু touch হয় না (write-once staging folder)।

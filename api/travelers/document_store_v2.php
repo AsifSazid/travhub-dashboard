@@ -183,16 +183,24 @@ try {
 
     foreach ($tmpFiles as $tf) {
         try {
-            // Encode for Gemini. For PDFs we send up to 3 rasterized pages (like extract-document.php).
-            $geminiParts = buildGeminiPartsForFile($tf['path'], $tf['ext']);
-            $totalPages  = $geminiParts['total_pages'];
-
-            // One Gemini call: classify + summarize + structured JSON
-            // (2026-12-23, Issue #40 fix) centralized call via server/ai-gemini.php —
-            // model + API key no longer read/hardcoded in this file.
-            $call = geminiVisionCallTracked($geminiParts['parts'], 2048, 0.1);
-            if (!($call['success'] ?? false)) {
-                throw new Exception($call['error'] ?? 'Gemini vision call failed');
+            // (2026-12-27, Feature F4) PDF-এর জন্য এখন sliding-window পদ্ধতি —
+            // একাধিক ছোট Gemini call (৪ page/window, ১ page overlap, raw
+            // doc_json carry-forward), একটা বড় combine-call না — এটাই আসল
+            // timeout/accuracy সমস্যার root-cause fix (document_store_v2.php-এর
+            // পুরনো min($n,3) flat combine)। txt/image এখনো single call।
+            if ($tf['ext'] === 'pdf') {
+                $call = processPdfWithSlidingWindows($tf['path']);
+                $totalPages = $call['total_pages'];
+            } else {
+                $geminiParts = buildGeminiPartsForFile($tf['path'], $tf['ext']);
+                $totalPages  = $geminiParts['total_pages'];
+                // One Gemini call: classify + summarize + structured JSON
+                // (2026-12-23, Issue #40 fix) centralized call via server/ai-gemini.php —
+                // model + API key no longer read/hardcoded in this file.
+                $call = geminiVisionCallTracked($geminiParts['parts'], 2048, 0.1);
+                if (!($call['success'] ?? false)) {
+                    throw new Exception($call['error'] ?? 'Gemini vision call failed');
+                }
             }
             $docData = $call['json'] ?? [];
 
@@ -557,7 +565,7 @@ function detectMimeType(string $filePath): string
  */
 function buildGeminiPartsForFile(string $path, string $ext): array
 {
-    $prompt = buildV2Prompt();
+    $prompt = buildV2Prompt(null);
 
     if ($ext === 'txt') {
         $text = (string)file_get_contents($path);
@@ -566,28 +574,11 @@ function buildGeminiPartsForFile(string $path, string $ext): array
     }
 
     if ($ext === 'pdf') {
-        if (!extension_loaded('imagick')) {
-            throw new Exception('PDF processing requires Imagick');
-        }
-        $imagick = new Imagick();
-        $imagick->setResolution(150, 150);
-        $imagick->readImage($path);
-        $numPages = $imagick->getNumberImages();
-        $send = min($numPages, 3);
-        $parts = [['text' => $prompt]];
-        for ($i = 0; $i < $send; $i++) {
-            $imagick->setIteratorIndex($i);
-            $imagick->setImageFormat('png');
-            $b64 = base64_encode($imagick->getImageBlob());
-            if ($b64 === '') continue;
-            $parts[] = ['inline_data' => ['mime_type' => 'image/png', 'data' => $b64]];
-        }
-        $imagick->clear();
-        $imagick->destroy();
-        if (count($parts) <= 1) {
-            throw new Exception('Failed to rasterize PDF pages');
-        }
-        return ['parts' => $parts, 'total_pages' => $numPages];
+        // (2026-12-27, Feature F4) PDF-এর জন্য এখন sliding-window পদ্ধতিতে
+        // multiple Gemini call হয় (processPdfWithSlidingWindows() দেখো) —
+        // এই ফাংশন আর PDF handle করে না, caller (Step 3 loop) সরাসরি সেটা কল
+        // করে। এখানে রাখা হলো শুধু txt/image path-এর backward-compat জন্য।
+        throw new Exception('PDF files are handled via processPdfWithSlidingWindows(), not buildGeminiPartsForFile()');
     }
 
     // image
@@ -603,13 +594,158 @@ function buildGeminiPartsForFile(string $path, string $ext): array
     return ['parts' => $parts, 'total_pages' => 1];
 }
 
-/** The expanded v2 prompt (Documentation v2 §6.3). */
-function buildV2Prompt(): string
+/**
+ * processPdfWithSlidingWindows — Feature F4 (2026-12-27).
+ *
+ * Replaces the old flat "min($numPages, 3) pages in one Gemini call" combine
+ * (which silently dropped pages beyond 3 and caused Gemini timeout/accuracy
+ * problems when too many pages were combined into one call). Instead:
+ *   - PDF is split into windows of CLASSIFY_WINDOW_SIZE (4) pages with
+ *     CLASSIFY_WINDOW_OVERLAP (1) page overlap between consecutive windows.
+ *   - Each window's Gemini call carries forward the PREVIOUS window's raw
+ *     doc_json (not prose) as extra prompt context, so multi-page sequential
+ *     documents (bank statements, CVs) keep continuity across page
+ *     boundaries without combining too many pages into one call.
+ *   - All windows' doc_json are merged, then ONE final Gemini call produces
+ *     the narrative doc_summary from the merged data (preserves the
+ *     "concrete facts in prose" fix from Bug D/E — see F2/F3).
+ *
+ * Returns the SAME shape the per-file loop in Step 3 expects from a single
+ * geminiVisionCallTracked() call: ['success', 'json' => [...], 'summary_info'].
+ */
+function processPdfWithSlidingWindows(string $path): array
 {
+    require_once __DIR__ . '/../../server/classify_job_queue.php'; // computeWindows(), mergeDocData(), window/overlap constants
+
+    if (!extension_loaded('imagick')) {
+        throw new Exception('PDF processing requires Imagick');
+    }
+
+    $imagick = new Imagick();
+    $imagick->setResolution(150, 150);
+    $imagick->readImage($path);
+    $numPages = $imagick->getNumberImages();
+
+    $windows = computeWindows($numPages, CLASSIFY_WINDOW_SIZE, CLASSIFY_WINDOW_OVERLAP);
+
+    $totalTokens = 0;
+    $totalTime   = 0.0;
+    $runningMerge = [];
+    $lastWindowDocType = null;
+    $windowDocTypes = [];
+
+    foreach ($windows as $wi => [$startPage, $endPage]) {
+        $parts = [];
+        for ($i = $startPage - 1; $i <= $endPage - 1; $i++) {
+            $imagick->setIteratorIndex($i);
+            $imagick->setImageFormat('png');
+            $b64 = base64_encode($imagick->getImageBlob());
+            if ($b64 === '') continue;
+            $parts[] = ['inline_data' => ['mime_type' => 'image/png', 'data' => $b64]];
+        }
+        if (empty($parts)) {
+            throw new Exception("Failed to rasterize PDF pages {$startPage}-{$endPage}");
+        }
+
+        $carryForward = $wi > 0 ? $runningMerge : null;
+        $prompt = buildV2Prompt($carryForward);
+        $allParts = array_merge([['text' => $prompt]], $parts);
+
+        $call = geminiVisionCallTracked($allParts, 2048, 0.1);
+        if (!($call['success'] ?? false)) {
+            $imagick->clear();
+            $imagick->destroy();
+            throw new Exception('Gemini vision call failed on window ' . ($wi + 1) . '/' . count($windows) . ': ' . ($call['error'] ?? 'unknown'));
+        }
+
+        $windowData = $call['json'] ?? [];
+        $windowDocJson = is_array($windowData['doc_json'] ?? null) ? $windowData['doc_json'] : [];
+        $runningMerge = mergeDocData($runningMerge, $windowDocJson);
+        $lastWindowDocType = strtolower(trim($windowData['doc_type'] ?? ''));
+        if ($lastWindowDocType !== '') $windowDocTypes[] = $lastWindowDocType;
+
+        $totalTokens += (int)($call['summary_info']['taken_token'] ?? 0);
+        $totalTime   += (float)($call['summary_info']['time'] ?? 0);
+    }
+
+    $imagick->clear();
+    $imagick->destroy();
+
+    // Majority-vote doc_type across windows (should usually agree for one document)
+    $docTypeCounts = array_count_values($windowDocTypes);
+    arsort($docTypeCounts);
+    $finalDocType = array_key_first($docTypeCounts) ?: ($lastWindowDocType ?: '');
+
+    // Final narrative summary from the MERGED data — one extra text call,
+    // preserving the "concrete facts in prose, not just doc type" fix.
+    $finalSummaryCall = generateFinalMergedSummary($finalDocType, $runningMerge);
+    $totalTokens += (int)($finalSummaryCall['summary_info']['taken_token'] ?? 0);
+    $totalTime   += (float)($finalSummaryCall['summary_info']['time'] ?? 0);
+
+    return [
+        'success' => true,
+        'json' => [
+            'suggested_filename' => '',
+            'doc_type'    => $finalDocType,
+            'doc_summary' => $finalSummaryCall['summary'],
+            'doc_json'    => $runningMerge,
+            'total_pages' => $numPages,
+        ],
+        'summary_info' => ['taken_token' => $totalTokens, 'time' => round($totalTime, 2)],
+        'total_pages'  => $numPages,
+    ];
+}
+
+/**
+ * generateFinalMergedSummary — one text-only Gemini call producing the
+ * final narrative from the merged doc_json across all sliding windows.
+ */
+function generateFinalMergedSummary(string $docType, array $mergedDocJson): array
+{
+    $json = json_encode($mergedDocJson, JSON_UNESCAPED_UNICODE);
+    $prompt = <<<PROMPT
+A multi-page "{$docType}" document was processed in overlapping windows and all extracted structured data has been merged into one JSON object below. Write a single 2-5 sentence narrative summary (doc_summary), in neutral third person, stating concrete facts (names, dates, numbers, nationality, addresses, issuer) explicitly — not generic descriptions.
+
+Merged doc_json:
+{$json}
+
+Return ONLY a JSON object: {"doc_summary": "<the narrative>"}
+PROMPT;
+
+    $call = geminiTextCallTracked($prompt, 1024, 0.2);
+    $summary = trim((string)($call['json']['doc_summary'] ?? ''));
+    if ($summary === '') {
+        $summary = "A {$docType} document, processed across multiple pages.";
+    }
+    return ['summary' => $summary, 'summary_info' => $call['summary_info'] ?? ['taken_token' => 0, 'time' => 0]];
+}
+
+/**
+ * The expanded v2 prompt (Documentation v2 §6.3).
+ * $carryForwardDocJson (Feature F4, 2026-12-27): raw doc_json merged from
+ * PREVIOUS sliding windows of the SAME multi-page PDF, passed when this call
+ * is for window 2+ of processPdfWithSlidingWindows(). Null for the normal
+ * single-call image/txt path and for a PDF's first window.
+ */
+function buildV2Prompt(?array $carryForwardDocJson): string
+{
+    $carryBlock = '';
+    if ($carryForwardDocJson !== null && $carryForwardDocJson !== []) {
+        $carryJson = json_encode($carryForwardDocJson, JSON_UNESCAPED_UNICODE);
+        $carryBlock = <<<CARRY
+
+This document spans multiple pages, processed in overlapping windows. Here is the raw structured data (doc_json) already extracted from the PREVIOUS window (earlier pages of the SAME document):
+{$carryJson}
+
+The pages below CONTINUE this same document (one page is a repeated overlap page from the previous window, for continuity). Merge/extend the above data with what you see on these pages — do not restart from scratch, and keep values consistent across the page boundary (e.g. a running balance, a continuing narrative). Return the FULL merged doc_json (previous fields + anything new/updated from these pages), not just the new pages' fields.
+
+CARRY;
+    }
+
     return <<<PROMPT
 You are an intelligent document classifier and extractor for a traveler-profile system.
 Analyze the document provided (image, PDF pages, or text) and return ONLY a JSON object
-with EXACTLY this shape and nothing else:
+with EXACTLY this shape and nothing else:{$carryBlock}
 
 {
   "suggested_filename": "short_descriptive_name_without_extension",

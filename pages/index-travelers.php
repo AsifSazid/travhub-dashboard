@@ -154,9 +154,14 @@
                     </h2>
                     <p class="text-sm text-gray-500 mt-1">Grid view | sys_id (TR-**** format) | Full address formatted</p>
                 </div>
-                <a href="create-traveler.php" class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl shadow-md hover:shadow-lg transition font-medium">
-                    <i class="fas fa-plus-circle"></i> Add New Traveler
-                </a>
+                <div class="flex items-center gap-3">
+                    <a href="processing-jobs.php" class="inline-flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl shadow-sm transition font-medium">
+                        <i class="fas fa-tasks"></i> Processing Jobs
+                    </a>
+                    <a href="create-traveler.php" class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl shadow-md hover:shadow-lg transition font-medium">
+                        <i class="fas fa-plus-circle"></i> Add New Traveler
+                    </a>
+                </div>
             </div>
 
             <!-- Filters -->
