@@ -170,7 +170,7 @@ $getInvestorApi = $ip_port . "api/investors/get-investor.php?investor_id=$invest
     </div>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pl-64 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-6">
             <!-- Loading State -->
             <div id="loadingContainer" class="bg-white rounded-lg shadow p-8 text-center">

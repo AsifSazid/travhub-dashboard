@@ -1,0 +1,5 @@
+which curl/usr/bin/curl -s 'http://103.91.229.39:899/dev/api/cron/monthly_pl_snapshot.php?month=11&year=2026&token=trhb_cron_2026'
+
+/usr/bin/curl -s 'http://103.91.229.39:899/dev/api/cron/monthly_pl_snapshot.php?month=11&year=2026&token=trhb_cron_2026'
+
+(crontab -l 2>/dev/null | grep -v "monthly_pl_snapshot"; echo "0 2 4 * * curl -s 'http://103.91.229.39:899/dev/api/cron/monthly_pl_snapshot.php?token=trhb_cron_2026' >> /www/wwwroot/192.168.0.168/dev/api/logs/pl_snapshot.log 2>&1") | crontab -
