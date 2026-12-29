@@ -92,7 +92,7 @@ $API = [
 <?php include '../elements/aside.php'; ?>
 <?php include '../elements/preview-model.php'; ?>
 
-<main id="mainContent" class="transition-all duration-300" style="padding-top:64px;padding-left:256px;">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 
     <!-- Loading -->
     <div id="loadingState" class="text-center py-24 text-gray-400">

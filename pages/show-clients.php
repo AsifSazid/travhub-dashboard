@@ -120,7 +120,7 @@ $getClientReferenceApi = $ip_port . "api/clients/get-client-reference.php?cid=$c
     <?php include '../elements/aside.php'; ?>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pt-16 pl-0 lg:pl-64 lg:my-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-6">
             <div class="bg-white rounded-lg shadow p-4 flex flex-col h-[400px] md:h-[calc(100vh-8rem)]">
                 <!-- Header -->

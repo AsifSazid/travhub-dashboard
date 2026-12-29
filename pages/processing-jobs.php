@@ -49,7 +49,7 @@ $isSuperAdmin = (string)($_SESSION['role'] ?? '') === '0';
     <?php include '../elements/header.php'; ?>
     <?php include '../elements/aside.php'; ?>
 
-    <main id="mainContent" class="pt-16 pl-0 lg:pl-64 lg:my-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-6 max-w-6xl mx-auto">
             <div class="mb-6 flex items-center justify-between">
                 <div>

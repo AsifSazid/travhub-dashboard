@@ -101,7 +101,7 @@ include_once('./authenticate.php');
     <!-- Sidebar -->
     <?php include '../elements/aside.php'; ?>
 
-    <main id="mainContent" class="pt-16 pl-0 lg:pl-64 transition-all duration-300 h-full">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-4 md:p-6 h-full">
             <div class="bg-white rounded-xl shadow-lg p-4 md:p-6 h-full overflow-y-auto">
                 <!-- Header -->

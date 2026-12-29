@@ -41,7 +41,7 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
     <?php include '../elements/header.php'; ?>
     <?php include '../elements/aside.php'; ?>
 
-    <main id="mainContent" class="pt-16 pl-64 lg:mt-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-6">
             <div class="max-w-4xl mx-auto">
                 

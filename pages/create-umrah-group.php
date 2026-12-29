@@ -41,7 +41,7 @@ $ip_port = rtrim($ip_port, '/') . '/';
 <?php include '../elements/aside.php'; ?>
 <?php include '../elements/preview-model.php'; ?>
 
-<main id="mainContent" class="pt-20 pl-64 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-5">
 
 <div class="mb-4 flex items-center justify-between">

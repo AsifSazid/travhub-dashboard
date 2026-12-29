@@ -67,7 +67,7 @@ body{background:var(--surface);}
 <?php include '../elements/header.php'; ?>
 <?php include '../elements/aside.php'; ?>
 
-<main id="mainContent" class="pt-16 pl-64 mt-16 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-6">
 
     <!-- Top Bar -->

@@ -117,7 +117,7 @@ textarea.f-input{resize:vertical;}
     </div>
 </div>
 
-<main id="mainContent" class="pt-16 pl-16 mt-16 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-4 md:p-6 max-w-7xl mx-auto">
 
     <div class="flex items-center justify-between mb-6">

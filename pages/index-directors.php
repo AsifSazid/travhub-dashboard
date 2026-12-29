@@ -48,7 +48,7 @@ $allDirector = $ip_port . "api/directors/all-directors.php";
     <?php include '../elements/aside.php'; ?>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pt-16 pl-0 lg:pl-64 lg:my-16 transition-all duration-300 h-full">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-4 md:p-6 h-full">
             <div class="grid grid-cols-6 gap-4">
                 <div class="col-span-12 bg-white rounded-lg shadow p-4">

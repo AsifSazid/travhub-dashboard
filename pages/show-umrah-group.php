@@ -48,7 +48,7 @@ if (!$groupSysId) { header('Location: index-umrah-groups.php'); exit; }
 <?php include '../elements/aside.php'; ?>
 <?php include '../elements/preview-model.php'; ?>
 
-<main id="mainContent" class="pt-20 pl-64 transition-all duration-300 min-h-screen">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-5">
 
 <div id="pageHeader" class="mb-5 flex items-start justify-between">

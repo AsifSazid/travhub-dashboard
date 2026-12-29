@@ -96,7 +96,7 @@ body{background:var(--surface);}
 <?php include '../elements/header.php'; ?>
 <?php include '../elements/aside.php'; ?>
 
-<main id="mainContent" class="transition-all duration-300 pl-64 mt-16" style="padding-top:64px;">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div style="padding:24px;max-width:1200px;">
 
   <!-- Page header -->

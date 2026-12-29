@@ -16,7 +16,7 @@ include __DIR__ . '/profile/_init.php';
 <?php include '../elements/header.php'; ?>
 <?php include '../elements/aside.php'; ?>
 
-<main id="mainContent" class="pt-16 pl-0 lg:pl-64 lg:my-16 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-4 md:p-6 max-w-screen-2xl mx-auto">
 
     <!-- Page header -->

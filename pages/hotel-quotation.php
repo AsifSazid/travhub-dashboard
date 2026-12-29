@@ -78,7 +78,7 @@ $getAllClientsApi = $ip_port . "api/clients/all-clients.php";
 <?php include '../elements/preview-model.php'; ?>
 <?php include '../elements/floating-menus.php'; ?>
 
-<main id="mainContent" class="pt-16 pb-16 pl-64 md:pb-0 md:pl-16 lg:pl-64 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="max-w-screen-2xl mx-auto px-4 py-8">
 
   <!-- Page header -->

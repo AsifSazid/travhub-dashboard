@@ -151,7 +151,7 @@ if (!$bookingSysId || !$shareToken || (!$pubTaskSysId && !$pubWorkSysId)) {
     // endpoints.php — no shared JS module, per instruction.
     $workTravelersApi = $ip_port . 'api/works/travelers.php';
     ?>
-    <main id="mainContent" class="pt-16 pl-64 mt-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
       <div class="p-6 max-w-[1600px] mx-auto">
         <div class="flex items-start justify-between gap-3 mb-1">
           <div>

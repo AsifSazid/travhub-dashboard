@@ -21,7 +21,7 @@ if (empty($ip_port)) {
     <?php include '../elements/header.php'; ?>
     <?php include '../elements/aside.php'; ?>
     <?php include '../elements/preview-model.php'; ?>
-    <main id="mainContent" class="pt-16 pb-16 pl-64 md:pb-0 md:pl-16 lg:pl-64 transition-all duration-300"></main>
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300"></main>
     <?php include '../elements/floating-menus.php'; ?>
     <script>
         const API_BASE = "<?php echo $ip_port; ?>";

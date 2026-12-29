@@ -701,7 +701,7 @@ $fileExplorerApi  = $ip_port . "api/old_tasks/file-explorer.php?task_id=" . urle
     <!-- ============================================================
     MAIN CONTENT
     ============================================================ -->
-    <main id="mainContent" class="pt-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <!-- Print Header -->
         <div class="print-header">
             <h1>Financial Transaction Report</h1>

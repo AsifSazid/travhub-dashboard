@@ -110,7 +110,7 @@ $deepLinkSw = $_GET['sw'] ?? '';
 <?php include '../elements/header.php'; ?>
 <?php include '../elements/aside.php'; ?>
 
-<main id="mainContent" class="transition-all duration-300 pl-64 mt-16" style="padding-top:64px;">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 
     <!-- Loading -->
     <div id="loadingState" class="text-center py-24 text-gray-400">

@@ -139,7 +139,7 @@ if (!$confSysId || !$shareToken || (!$pubTaskSysId && !$pubWorkSysId)) {
     <body class="bg-gray-50 font-sans">
     <?php include '../elements/header.php'; ?>
     <?php include '../elements/aside.php'; ?>
-    <main id="mainContent" class="pt-16 pl-64 mt-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
       <div class="max-w-[1600px] mx-auto p-6">
         <div class="flex items-start justify-between gap-3 mb-5">
           <div>

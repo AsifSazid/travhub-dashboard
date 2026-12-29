@@ -74,7 +74,7 @@ $userName = $_SESSION['user_name'];
     <?php include '../elements/aside.php'; ?>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pt-16 pl-0 lg:pl-64 lg:my-16 transition-all duration-300 h-full">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-4 md:p-6 h-full">
 
             <!-- Petty Cash Container -->

@@ -119,7 +119,7 @@ $photoSrc = !empty($e['profile_photo'])
 <?php include '../elements/header.php'; ?>
 <?php include '../elements/aside.php'; ?>
 
-<main id="mainContent" class="pt-20 pl-64 transition-all duration-300">
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="p-5">
 
 <div class="mb-4 flex items-center justify-between">

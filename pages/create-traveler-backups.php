@@ -49,7 +49,7 @@ $storeTravelerApi = $ip_port . "api/travelers/store.php";
     <?php include '../elements/aside.php'; ?>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pt-16 pl-64 lg:mt-16 transition-all duration-300">
+    <main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
         <div class="p-6">
             <div class="grid grid-cols-6 gap-4">
                 <div class="col-span-6 bg-white rounded-lg shadow p-4">
