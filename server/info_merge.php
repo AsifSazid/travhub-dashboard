@@ -406,6 +406,57 @@ const NID_CANONICAL_MAP = [
 ];
 
 /**
+ * GEMINI_PASSPORT_KEY_ALIASES — (2026-12-29 fix) Gemini-এর passport extraction
+ * prompt (classify-document.php এর buildClassifyPrompt()) কোনো নির্দিষ্ট key
+ * নাম enforce করে না — doc_data পুরোটাই freeform, Gemini নিজের মতো key বানায়।
+ * এর ফলে "given name"-এর জন্য কখনো `given_names`, কখনো `given_name`, কখনো
+ * `first_name` আসতে পারে — আর commit-documents.php আগে raw $docData সরাসরি
+ * bio_info-তে বসিয়ে দিত (normalize ছাড়াই), তাই st-informations.php-এর
+ * hardcoded `bio.given_names` lookup silently fail করতো surname ঠিক থাকলেও।
+ *
+ * এই map প্রতিটা canonical key-র সম্ভাব্য alias variant গুলো দেয়, যেগুলো
+ * normalizePassportDocData() দিয়ে canonical key-তে fold করা হয়।
+ */
+const GEMINI_PASSPORT_KEY_ALIASES = [
+    'given_names'       => ['given_names', 'given_name', 'first_name', 'forename', 'forenames'],
+    'surname'           => ['surname', 'family_name', 'last_name'],
+    'passport_number'   => ['passport_number', 'doc_number', 'document_number'],
+    'date_of_birth'     => ['date_of_birth', 'dob', 'birth_date'],
+    'date_of_issue'     => ['date_of_issue', 'issue_date'],
+    'date_of_expiry'    => ['date_of_expiry', 'expiry_date', 'expiration_date'],
+    'place_of_birth'    => ['place_of_birth', 'pob', 'birth_place'],
+    'issuing_authority' => ['issuing_authority', 'authority'],
+    'nationality'       => ['nationality'],
+    'sex'               => ['sex', 'gender'],
+];
+
+/**
+ * normalizePassportDocData — Gemini থেকে আসা raw passport doc_data কে
+ * canonical key নামে normalize করে, যাতে extraction output সবসময় একই
+ * key-shape-এ bio_info-তে জমা হয় (manual-edit path/update_info.php যেভাবে
+ * ইতিমধ্যে canonical key ব্যবহার করে, সেই একই convention)। অচেনা/অতিরিক্ত
+ * key (যেগুলোর কোনো canonical mapping নেই, যেমন address, spouse_name) যেমন
+ * ছিল তেমনই রাখা হয় — শুধু পরিচিত alias-গুলোই fold করা হয়।
+ */
+function normalizePassportDocData(array $docData): array
+{
+    $out = $docData;
+    foreach (GEMINI_PASSPORT_KEY_ALIASES as $canonical => $aliases) {
+        if (array_key_exists($canonical, $out) && trim((string)$out[$canonical]) !== '') {
+            continue; // canonical key already present with a real value
+        }
+        foreach ($aliases as $alias) {
+            if ($alias === $canonical) continue;
+            if (array_key_exists($alias, $docData) && trim((string)$docData[$alias]) !== '') {
+                $out[$canonical] = $docData[$alias];
+                break;
+            }
+        }
+    }
+    return $out;
+}
+
+/**
  * canonicalSexToWizardGender — "M"/"F" (Details-tab/passport convention) ->
  * "male"/"female" (Information-tab wizard dropdown convention).
  */

@@ -2248,8 +2248,13 @@ if (empty($travelerId)) {
                 // passport_info bio_info → Step 0
                 const bio = (Array.isArray(data.passport_info) && data.passport_info.length)
                     ? (data.passport_info[0].bio_info || {}) : {};
-                if (bio.given_names)       state.applicant.passportInfo.pp_given_name       = bio.given_names;
-                if (bio.surname)           state.applicant.passportInfo.pp_family_name       = bio.surname;
+                // (2026-12-29 fix) Gemini extraction sometimes emits given_name/first_name
+                // instead of the canonical given_names key — fallback added so the field
+                // doesn't silently stay blank when only the alias key is present.
+                if (bio.given_names || bio.given_name || bio.first_name)
+                                           state.applicant.passportInfo.pp_given_name       = bio.given_names || bio.given_name || bio.first_name;
+                if (bio.surname || bio.family_name || bio.last_name)
+                                           state.applicant.passportInfo.pp_family_name       = bio.surname || bio.family_name || bio.last_name;
                 if (bio.passport_number)   state.applicant.passportInfo.pp_number            = bio.passport_number;
                 if (bio.date_of_birth)     state.applicant.passportInfo.pp_dob              = toInputDate(bio.date_of_birth);
                 if (bio.date_of_issue)     state.applicant.passportInfo.pp_issue_date        = toInputDate(bio.date_of_issue);
@@ -2397,8 +2402,13 @@ if (empty($travelerId)) {
                 // passport_info bio_info → Step 0
                 const bio = (Array.isArray(data.passport_info) && data.passport_info.length)
                     ? (data.passport_info[0].bio_info || {}) : {};
-                if (bio.given_names)       state.applicant.passportInfo.pp_given_name       = bio.given_names;
-                if (bio.surname)           state.applicant.passportInfo.pp_family_name       = bio.surname;
+                // (2026-12-29 fix) Gemini extraction sometimes emits given_name/first_name
+                // instead of the canonical given_names key — fallback added so the field
+                // doesn't silently stay blank when only the alias key is present.
+                if (bio.given_names || bio.given_name || bio.first_name)
+                                           state.applicant.passportInfo.pp_given_name       = bio.given_names || bio.given_name || bio.first_name;
+                if (bio.surname || bio.family_name || bio.last_name)
+                                           state.applicant.passportInfo.pp_family_name       = bio.surname || bio.family_name || bio.last_name;
                 if (bio.passport_number)   state.applicant.passportInfo.pp_number            = bio.passport_number;
                 if (bio.date_of_birth)     state.applicant.passportInfo.pp_dob              = toInputDate(bio.date_of_birth);
                 if (bio.date_of_issue)     state.applicant.passportInfo.pp_issue_date        = toInputDate(bio.date_of_issue);

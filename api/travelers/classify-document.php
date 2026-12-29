@@ -564,6 +564,14 @@ Document type guidance:
 
 For office_id and visiting_card, doc_data MUST include "designation" and "employer_name" when visible.
 
+For "passport" (and "visa"/"visa_stamp" pages where a bio-data block is visible), doc_data MUST use EXACTLY
+these key names when the corresponding field is visible (do not invent alternate names like "given_name",
+"first_name" or "family_name" — use these exact keys): "given_names" (the holder's given/first name(s), NOT
+the surname), "surname" (family name), "passport_number", "date_of_birth" (DD-MM-YYYY), "date_of_issue"
+(DD-MM-YYYY), "date_of_expiry" (DD-MM-YYYY), "place_of_birth", "issuing_authority", "nationality", "sex"
+("M" or "F"). Other fields visible but not in this list (e.g. "address", "spouse_name", "father_name",
+"mother_name") still go in doc_data under whatever descriptive key name fits.
+
 "summary" requirements — this is NOT a generic document-type description. It MUST explicitly spell out every concrete, identifying or contact detail that is visible on the document and already present in doc_data — e.g. phone number(s), email, designation/job title, employer/company name, document number, address — written directly into the prose (not just "this is a visiting card for X, an employee of Y"). If a field is visible on the document, it must appear as a concrete value in the summary sentence, not be alluded to abstractly. Only omit a detail if it is genuinely not visible/extractable.
 
 Return ONLY a JSON object:

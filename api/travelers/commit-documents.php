@@ -156,6 +156,18 @@ function processItem(PDO $pdo, array $traveler, array $registry, array $item, st
     $pages       = $classifyResult['pages']     ?? [];
     $docData     = $classifyResult['doc_data']  ?? [];
 
+    // (2026-12-29 fix) Gemini-এর passport extraction freeform (কোনো নির্দিষ্ট
+    // key নাম enforce করা হয় না), তাই "given name"-এর জন্য কখনো given_name,
+    // কখনো first_name আসতে পারতো — আর আগে এটা সরাসরি bio_info-তে বসে যেত,
+    // ফলে st-informations.php-এর hardcoded `bio.given_names` lookup silently
+    // খালি থেকে যেত (surname-এর key ঠিক মিলে যাওয়ায় সেটা কাজ করতো, কিন্তু
+    // given name-এর নাম না মেলায় সেটা করতো না)। এখানেই normalize করে দিলে
+    // bio_info সবসময় canonical key-শেপে থাকবে — update_info.php-এর manual-
+    // edit path যেভাবে ইতিমধ্যে ব্যবহার করে, একই convention।
+    if ($docType === 'passport' && $docData) {
+        $docData = normalizePassportDocData($docData);
+    }
+
     // Registry থেকে smb_folder নাও
     $reg       = $registry[$docType] ?? $registry['other'];
     $smbFolder = $reg['smb_folder'] ?? 'all_documents';

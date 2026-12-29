@@ -224,14 +224,40 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
 
                         <!-- Section: Identity -->
                         <p class="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Identity</p>
+                        <!-- (2026-12-29 fix) আগে শুধু একটাই "Full Name" input ছিল — ফলে
+                             manual-entry traveler-দের given_name/surname কখনো আলাদাভাবে
+                             সেভ হতো না, পরে passport upload-এ surname এলেও given name
+                             মার্জ করার মতো কোনো existing field-ই থাকতো না। এখন Given Name
+                             + Surname আলাদা input, আর Full Name থেকেই (readonly) এই দুটো
+                             জোড়া দিয়ে live-এ auto-compute হয় (syncFullNameFromParts) —
+                             ফর্ম submit-এ আগের মতোই শুধু fullName.value (full_name) যায়,
+                             তাই বাকি সব existing submit/duplicate-check/reset লজিক
+                             অপরিবর্তিত থাকে। -->
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                             <div>
+                                <label for="givenName" class="block text-sm font-medium text-gray-700 mb-1">
+                                    Given Name <span class="text-red-500">*</span>
+                                </label>
+                                <input type="text" id="givenName" name="given_name"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                                    placeholder="e.g., Asif Mostofa" oninput="syncFullNameFromParts()">
+                            </div>
+                            <div>
+                                <label for="surname" class="block text-sm font-medium text-gray-700 mb-1">
+                                    Surname <span class="text-red-500">*</span>
+                                </label>
+                                <input type="text" id="surname" name="surname"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
+                                    placeholder="e.g., Sazid" oninput="syncFullNameFromParts()">
+                            </div>
+                            <div class="md:col-span-2">
                                 <label for="fullName" class="block text-sm font-medium text-gray-700 mb-1">
                                     Full Name <span class="text-red-500">*</span>
+                                    <span class="text-xs text-gray-400 font-normal">(Given Name + Surname থেকে auto-তৈরি)</span>
                                 </label>
                                 <input type="text" id="fullName" name="full_name"
-                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"
-                                    placeholder="Enter full name" required>
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 focus:ring-2 focus:ring-blue-500"
+                                    placeholder="Given Name ও Surname লিখলে এখানে auto আসবে" readonly required>
                             </div>
                             <div>
                                 <label for="dateOfBirth" class="block text-sm font-medium text-gray-700 mb-1">
@@ -439,7 +465,17 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         // through uncaught. The Create button is kept disabled for the same
         // window as a UX guard, but this flag is the actual guard.
         let isDuplicateCheckRunning = false;
-    
+
+        // (2026-12-29 fix) Given Name + Surname -> Full Name (readonly, auto-computed).
+        // Mirrors server/info_merge.php's joinGivenFamily() convention (given + " " + family,
+        // trimmed) so the two sides agree on the same join rule.
+        function syncFullNameFromParts() {
+            const given   = (document.getElementById('givenName')?.value || '').trim();
+            const surname = (document.getElementById('surname')?.value || '').trim();
+            const fullNameEl = document.getElementById('fullName');
+            if (fullNameEl) fullNameEl.value = (given + ' ' + surname).trim();
+        }
+
         // Update labels based on document type
         function onDocumentTypeChange() {
             const docType = getSelectedDocumentType();
@@ -908,7 +944,15 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
             const documentType = getSelectedDocumentType();
     
             if (!fullName) {
-                showMessage('Full name is required.', 'error');
+                // (2026-12-29 fix) Manual mode-এ fullName এখন readonly/auto-computed
+                // (Given Name + Surname থেকে), তাই user-কে সরাসরি সেই দুটো ফিল্ড পূরণ
+                // করতে বলা হচ্ছে — Upload mode-এ fullName extraction থেকে আসে।
+                showMessage(
+                    currentMode === 'upload'
+                        ? 'Full name is required.'
+                        : 'Given Name ও Surname দুটোই পূরণ করুন।',
+                    'error'
+                );
                 return;
             }
     
@@ -939,6 +983,13 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
             const emergencyContact  = resolveField('emergencyContact');
             const gender            = resolveField('gender');
             const bloodGroup        = resolveField('bloodGroup');
+            // (2026-12-29 fix) Manual Entry mode-এ নতুন Given Name/Surname field —
+            // Upload mode-এ এই id গুলো নেই (resolveField খালি string দেবে, যা ঠিক আছে)।
+            // Canonical key নাম (given_names/surname) info_merge.php-এর
+            // PASSPORT_CANONICAL_MAP/GEMINI_PASSPORT_KEY_ALIASES-এর সাথে মিলিয়ে, যাতে
+            // পরে passport upload হলে একই key-তে merge/conflict-detect হয়।
+            const givenNames        = !isUpload ? (document.getElementById('givenName')?.value.trim() || '') : '';
+            const surnamePart       = !isUpload ? (document.getElementById('surname')?.value.trim() || '') : '';
 
             const travelerData = {
                 full_name: fullName.toUpperCase(),
@@ -952,7 +1003,11 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
                 phone: phone || null,
                 email: email || null,
                 address: presentAddress ? { present: presentAddress, permanent: permanentAddress } : null,
-                personal_info: (gender || bloodGroup) ? { gender, blood_group: bloodGroup } : null,
+                personal_info: (gender || bloodGroup || givenNames || surnamePart) ? {
+                    gender, blood_group: bloodGroup,
+                    ...(givenNames ? { given_names: givenNames } : {}),
+                    ...(surnamePart ? { surname: surnamePart } : {}),
+                } : null,
                 family_info: (fatherName || motherName || spouseName || emergencyContact) ? {
                     father_name: fatherName,
                     mother_name: motherName,
@@ -1003,7 +1058,7 @@ $checkDuplicateApi = $ip_port . "api/travelers/check-duplicate.php";
         function resetForm() {
             if (confirm('Are you sure you want to reset the form? All data will be lost.')) {
                 const textFieldIds = [
-                    'fullName', 'dateOfBirth', 'documentNumber', 'previousPassportNo',
+                    'givenName', 'surname', 'fullName', 'dateOfBirth', 'documentNumber', 'previousPassportNo',
                     'phone', 'email', 'presentAddress', 'permanentAddress',
                     'fatherName', 'motherName', 'spouseName', 'emergencyContact',
                     'phoneExtract', 'emailExtract', 'presentAddressExtract', 'permanentAddressExtract',
