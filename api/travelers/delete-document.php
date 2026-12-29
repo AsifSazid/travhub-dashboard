@@ -26,7 +26,10 @@ ini_set('display_errors', 0);
 
 // শুধু admin (role='0') document delete করতে পারবে — sensitive/irreversible
 // action, accidental বা unauthorized delete এড়াতে
-if (empty($_SESSION['role']) || $_SESSION['role'] != '0') {
+// (2026-12-29 fix) empty() PHP-তে string "0"-কেও empty ধরে নেয়, তাই role='0'
+// (admin) হওয়া সত্ত্বেও empty($_SESSION['role']) === true হয়ে ভুলভাবে block
+// করতো — isset() + strict (string) তুলনায় পরিবর্তন করা হলো।
+if (!isset($_SESSION['role']) || (string)$_SESSION['role'] !== '0') {
     echo json_encode(['success' => false, 'message' => 'এই কাজের জন্য admin অনুমতি প্রয়োজন']);
     exit;
 }
