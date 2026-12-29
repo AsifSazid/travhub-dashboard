@@ -134,17 +134,32 @@ function _b36Max(): int
  * ───────────────────────────────────────────────────────────── */
 
 /**
- * Ensure the lock table exists (idempotent, cheap after first run).
+ * (2026-12-29 fix) Previously this ran `CREATE TABLE IF NOT EXISTS
+ * sys_id_locks (...)` on every single call, "for idempotency". In
+ * MySQL/MariaDB, CREATE TABLE — even with IF NOT EXISTS, and even when
+ * the table already exists and nothing changes — is always parsed as a
+ * DDL statement, and DDL statements always trigger an implicit COMMIT
+ * of whatever transaction is currently open. Since this function is
+ * called from inside store.php's (and others') own already-open
+ * transaction, that implicit commit silently closed the caller's
+ * transaction mid-chain, causing a later statement to fail with
+ * "There is no active transaction" (observed 2026-12-29, after
+ * sys_id_locks had been dropped and recreated during a data cleanup —
+ * but the bug exists on every single request, with or without that
+ * trigger, because the CREATE TABLE runs unconditionally every time).
+ *
+ * Fix: the table is now created once via the migration
+ * (migrations/ — see `sys_id_locks` manual-creation SQL), and this
+ * function no longer issues any DDL at request time. If the table is
+ * ever missing again, calls below will fail loudly with a clear
+ * "table doesn't exist" SQL error instead of silently corrupting the
+ * caller's transaction — which is the correct failure mode (ask the
+ * table to be (re)created via migration, don't paper over it inside a
+ * live transaction).
  */
 function _v2EnsureLockTable(PDO $pdo): void
 {
-    $pdo->exec("
-        CREATE TABLE IF NOT EXISTS sys_id_locks (
-            lock_key VARCHAR(64) PRIMARY KEY,
-            last_block VARCHAR(2) NULL,
-            last_serial VARCHAR(8) NULL
-        ) ENGINE=InnoDB
-    ");
+    // Intentionally a no-op now — see doc comment above.
 }
 
 /**
@@ -155,8 +170,6 @@ function _v2EnsureLockTable(PDO $pdo): void
  */
 function _v2LockTagYear(PDO $pdo, string $lockKey): ?array
 {
-    _v2EnsureLockTable($pdo);
-
     // Try to insert a fresh lock row; ignore if it already exists.
     // This makes the very first call for a tag+year also go through
     // the same FOR UPDATE path below instead of a separate branch.

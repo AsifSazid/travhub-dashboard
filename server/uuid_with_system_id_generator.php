@@ -48,15 +48,19 @@ function generateIDs(string $tag): array
     ];
 }
 
+/**
+ * (2026-12-29 fix) Used to run `CREATE TABLE IF NOT EXISTS sys_id_locks`
+ * on every call. MySQL/MariaDB treats CREATE TABLE as DDL even with
+ * IF NOT EXISTS and even when the table already exists — DDL always
+ * implicitly COMMITs whatever transaction is open, which silently
+ * broke callers (e.g. store.php) that run this inside their own
+ * transaction. The table is now created once via migration instead;
+ * see the matching fix/comment in sys_id_generator_v2.php's
+ * _v2EnsureLockTable() for the full explanation.
+ */
 function _v1EnsureLockTable(PDO $pdo): void
 {
-    $pdo->exec("
-        CREATE TABLE IF NOT EXISTS sys_id_locks (
-            lock_key VARCHAR(64) PRIMARY KEY,
-            last_block VARCHAR(2) NULL,
-            last_serial VARCHAR(8) NULL
-        ) ENGINE=InnoDB
-    ");
+    // Intentionally a no-op now — see doc comment above.
 }
 
 function generateUUID(PDO $pdo, string $tag): string
