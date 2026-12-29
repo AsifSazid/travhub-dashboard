@@ -40,6 +40,21 @@ const MAX_BYTES    = 100 * 1024 * 1024;
 // বেশি page লাগতে পারে, কিন্তু unlimited না।
 const MAX_PDF_PAGES = 50;
 
+// (2026-12-24, Issue #26 fix) আগে cleanupExpiredTokens() প্রতিটা classify
+// request-এ (handleSplit() x2 + handleClassify()) চলতো — এতে ২টা DB query
+// (SELECT + DELETE) আর একটা filesystem glob/scan প্রতি request-এ যোগ হতো,
+// latency বাড়তো এবং concurrent request-এ একই file নিয়ে বৃথা race হতো। প্রকৃত
+// cron বসানো ছাড়াই এটা কমাতে একটা lightweight rate-limit: শেষ সফল cleanup-এর
+// পর কমপক্ষে ৫ মিনিট (CLEANUP_MIN_INTERVAL) না পেরোলে আবার চালানো হয় না।
+// (2026-12-29 fix) এই const আগে ফাইলের অনেক নিচে (cleanupExpiredTokens()
+// ফাংশনের ঠিক উপরে) define করা ছিল। top-level const লাইন-বাই-লাইন রানটাইমে
+// define হয় (function-এর মতো hoist হয় না), আর handleClassify() এই ফাইলেরই
+// উপরের দিকে (৬০-৭২ লাইনে) সরাসরি কল হয় — ফলে execution ঐ const-এর লাইনে
+// পৌঁছানোর অনেক আগেই cleanupExpiredTokens() ভেতরে CLEANUP_MIN_INTERVAL ব্যবহার
+// করতে গিয়ে "Undefined constant" fatal error দিত। তাই const-টা এখানে,
+// অন্য সব const-এর পাশে, উপরের দিকে নিয়ে আসা হলো।
+const CLEANUP_MIN_INTERVAL = 300; // seconds
+
 // Dynamic from doc_type_registry — always in sync with UI
 function loadValidDocTypes(PDO $pdo): array {
     try {
@@ -648,14 +663,8 @@ function sanitizeStem(string $name): string
     return substr(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', strtolower($name)), '_'), 0, 80);
 }
 
-// (2026-12-24, Issue #26 fix) আগে cleanupExpiredTokens() প্রতিটা classify
-// request-এ (handleSplit() x2 + handleClassify()) চলতো — এতে ২টা DB query
-// (SELECT + DELETE) আর একটা filesystem glob/scan প্রতি request-এ যোগ হতো,
-// latency বাড়তো এবং concurrent request-এ একই file নিয়ে বৃথা race হতো। প্রকৃত
-// cron বসানো ছাড়াই এটা কমাতে একটা lightweight rate-limit: শেষ সফল cleanup-এর
-// পর কমপক্ষে ৫ মিনিট (CLEANUP_MIN_INTERVAL) না পেরোলে আবার চালানো হয় না।
-const CLEANUP_MIN_INTERVAL = 300; // seconds
-
+// (CLEANUP_MIN_INTERVAL const আগে এখানে ছিল — উপরের দিকে, অন্য const-এর
+// পাশে সরানো হয়েছে, কারণ handleClassify() এই ফাইলেরই উপরের দিকে কল হয়।)
 function cleanupExpiredTokens(PDO $pdo): void
 {
     $markerFile = rtrim(sys_get_temp_dir(), '/') . '/travhub_classify_cleanup.marker';
