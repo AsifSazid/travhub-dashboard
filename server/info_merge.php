@@ -428,6 +428,15 @@ const GEMINI_PASSPORT_KEY_ALIASES = [
     'issuing_authority' => ['issuing_authority', 'authority'],
     'nationality'       => ['nationality'],
     'sex'               => ['sex', 'gender'],
+    // (2026-12-30 fix) st-details.php-এর Details-tab hard-reads এই exact
+    // key গুলো ($bio['permanent_address'], $bio['full_name']) কোনো
+    // fallback ছাড়াই — কিন্তু Gemini prompt এই key নাম enforce করতো না,
+    // তাই address কখনো 'address'/'home_address' নামে আসতো, আর full_name
+    // কখনোই আসতো না (prompt শুধু given_names+surname আলাদা চায়)।
+    'permanent_address' => ['permanent_address', 'address', 'home_address', 'present_address'],
+    'emergency_contact_name'         => ['emergency_contact_name', 'emergency_contact'],
+    'emergency_contact_relationship' => ['emergency_contact_relationship', 'relationship'],
+    'emergency_contact_telephone'    => ['emergency_contact_telephone', 'emergency_telephone', 'telephone', 'phone'],
 ];
 
 /**
@@ -453,6 +462,37 @@ function normalizePassportDocData(array $docData): array
             }
         }
     }
+
+    // (2026-12-30 fix) st-details.php-এর Full Name field কখনো আলাদা করে
+    // populate হতো না, কারণ Gemini prompt শুধু given_names/surname আলাদা
+    // key হিসেবে চায় — কোনো combined full_name key কখনো আসে না। উপরের
+    // alias-map দিয়ে given_names/surname ইতিমধ্যে normalize হয়ে গেছে,
+    // তাই এখানে সেগুলো জোড়া লাগিয়ে full_name বানানো হলো।
+    if (empty(trim((string)($out['full_name'] ?? '')))) {
+        $computedFullName = trim(($out['given_names'] ?? '') . ' ' . ($out['surname'] ?? ''));
+        if ($computedFullName !== '') {
+            $out['full_name'] = $computedFullName;
+        }
+    }
+
+    // (2026-12-30 fix) st-informations.php-এর Emergency Contact ব্লক নেস্টেড
+    // bio.emergency_contact.{name,relationship,telephone} অবজেক্ট পড়ে, কিন্তু
+    // Gemini flat key emit করে (উপরের alias-map দিয়ে এখন normalize হয়)।
+    // এখানে flat key গুলো থেকে সেই নেস্টেড অবজেক্ট বানানো হলো, যাতে passport-এর
+    // ৩য় পাতা (bio page-এর সাথে স্ক্যান হওয়া) থেকে Gemini এগুলো তুলতে পারলে
+    // UI-তে দেখা যায়।
+    $ecName  = trim((string)($out['emergency_contact_name'] ?? ''));
+    $ecRel   = trim((string)($out['emergency_contact_relationship'] ?? ''));
+    $ecPhone = trim((string)($out['emergency_contact_telephone'] ?? ''));
+    if ($ecName !== '' || $ecRel !== '' || $ecPhone !== '') {
+        $existing = is_array($out['emergency_contact'] ?? null) ? $out['emergency_contact'] : [];
+        $out['emergency_contact'] = array_filter([
+            'name'         => $existing['name'] ?? ($ecName !== '' ? $ecName : null),
+            'relationship' => $existing['relationship'] ?? ($ecRel !== '' ? $ecRel : null),
+            'telephone'    => $existing['telephone'] ?? ($ecPhone !== '' ? $ecPhone : null),
+        ], fn($v) => $v !== null);
+    }
+
     return $out;
 }
 

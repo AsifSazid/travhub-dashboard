@@ -64,6 +64,16 @@ $_deptJson = json_encode($_deptRows, JSON_UNESCAPED_UNICODE);
         departmentDropdown.classList.remove('hidden');
     });
 
+    // #34 (2026-12-30): department name/sys_id come straight from the DB
+    // (same stored-XSS class as #16) and are placed into innerHTML below --
+    // escape before interpolating, same pattern used in index-employees.php
+    // / show-employees.php for #16.
+    function escapeHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
     function renderDepartmentDropdown(list) {
         departmentDropdown.innerHTML = '';
         if (!list.length) {
@@ -77,11 +87,11 @@ $_deptJson = json_encode($_deptRows, JSON_UNESCAPED_UNICODE);
             li.innerHTML = `
                 <div class="flex items-center">
                     <div class="w-8 h-8 bg-purple-600 rounded-full text-white flex items-center justify-content-center font-semibold text-center leading-8">
-                        ${(department.name?.charAt(0) ?? 'D').toUpperCase()}
+                        ${escapeHtml(department.name?.charAt(0) ?? 'D').toUpperCase()}
                     </div>
                     <div class="ml-3 flex-1">
-                        <div class="font-medium">${department.name}</div>
-                        <div class="text-xs text-gray-400">${department.sys_id ?? ''}</div>
+                        <div class="font-medium">${escapeHtml(department.name)}</div>
+                        <div class="text-xs text-gray-400">${escapeHtml(department.sys_id ?? '')}</div>
                     </div>
                 </div>
             `;

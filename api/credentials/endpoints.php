@@ -16,6 +16,7 @@ header('Access-Control-Allow-Headers: Content-Type, Authorization');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { exit; }
 
 require '../../server/db_connection.php';
+require_once '../../server/credential_crypto.php';
 
 // ── Auth ──────────────────────────────────────────────────
 if (empty($_SESSION['user_email'])) {
@@ -25,24 +26,31 @@ if (empty($_SESSION['user_email'])) {
 }
 $myId = $_SESSION['user_id'] ?? '';
 
-// ── Encryption helpers ────────────────────────────────────
-// Key derived from APP_CRED_KEY env var (set in server config / .env)
-// Never log or expose the raw key.
-define('CRED_ENC_KEY', hash('sha256', getenv('APP_CRED_KEY') ?: 'travhub-default-key-change-in-production', true));
-define('CRED_CIPHER',  'aes-256-cbc');
-
+// ── Encryption ────────────────────────────────────────────
+// Upgraded (2026-12-30) to use the same crypto as the traveler credentials
+// feature (server/credential_crypto.php): AES-256-GCM with a random 256-bit
+// key auto-generated into root-level encryption-key.txt (0600, gitignored),
+// and a random 96-bit IV per encryption. This replaces the previous inline
+// AES-256-CBC implementation that was here, whose key was
+// hash('sha256', getenv('APP_CRED_KEY') ?: 'travhub-default-key-change-in-production')
+// -- i.e. it silently fell back to a hardcoded, publicly-known key string if
+// the APP_CRED_KEY env var was ever unset, which would have made every
+// stored password trivially decryptable by anyone with the source code.
+// credEncrypt()/credDecrypt() have no such fallback -- a missing/corrupt key
+// file throws instead of silently using a known key.
+//
+// NOTE: any rows already encrypted under the OLD cbc scheme will no longer
+// decrypt correctly with credDecrypt() (credDecrypt() catches the failure
+// and returns '' rather than erroring, so this fails safe/silent, but those
+// old passwords are effectively lost and need to be re-entered). Check
+// whether `employee_credentials` has any existing rows before relying on
+// this -- if it does, those users will need to re-save their passwords.
 function encryptPassword(string $plain): string {
-    $iv  = random_bytes(16);
-    $enc = openssl_encrypt($plain, CRED_CIPHER, CRED_ENC_KEY, OPENSSL_RAW_DATA, $iv);
-    return base64_encode($iv . $enc);
+    return credEncrypt($plain);
 }
 
 function decryptPassword(string $stored): string {
-    $data = base64_decode($stored);
-    if (strlen($data) < 17) return '';
-    $iv  = substr($data, 0, 16);
-    $enc = substr($data, 16);
-    return openssl_decrypt($enc, CRED_CIPHER, CRED_ENC_KEY, OPENSSL_RAW_DATA, $iv) ?: '';
+    return credDecrypt($stored);
 }
 
 // ── Input ─────────────────────────────────────────────────

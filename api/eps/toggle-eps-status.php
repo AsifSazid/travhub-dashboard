@@ -51,6 +51,15 @@ try {
     $upd = $pdo->prepare("UPDATE eps_structures SET status = ? WHERE sys_id = ?");
     $upd->execute([$newStatus, $epsId]);
 
+    // #35 (2026-12-30): slip-flow actions (update-slip-flow.php) save a
+    // user_name/designation/user_id/date audit blob on every action; this
+    // endpoint didn't record who flipped the status at all. eps_structures
+    // has no dedicated audit-log table/column of its own yet, so we log to
+    // the PHP error log for now (cheap, no schema change) -- visible for
+    // investigation, not meant as the final audit-trail design.
+    $actingUser = $_SESSION['user_name'] ?? $_SESSION['user_id'] ?? 'unknown';
+    error_log("[eps_toggle] {$epsId} status {$row['status']} -> {$newStatus} by {$actingUser} at " . date('Y-m-d H:i:s'));
+
     echo json_encode([
         'success'    => true,
         'new_status' => $newStatus,

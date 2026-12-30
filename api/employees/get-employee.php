@@ -1,6 +1,8 @@
 
 <?php
 
+session_start();
+
 /**
  * CORS Configuration
  */
@@ -41,8 +43,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 header('Content-Type: application/json');
 
 require '../../server/db_connection.php';
+require_once '../../server/hrm_permissions.php';
 
 $employeeId = $_GET['employee_id'] ?? '';
+
+requireHrmOrSelf($pdo, $employeeId, 'hrm_employee_view', true);
 
 if (empty($employeeId)) {
     http_response_code(400);

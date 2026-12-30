@@ -1,10 +1,17 @@
 <?php
+session_start();
 require '../../server/db_connection.php';
+require_once '../../server/hrm_permissions.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
 
 $epsId = $_GET['eps_id'] ?? '';
+
+// This looks up salary history by eps_id (not tied to the caller's own
+// employee_id), so it's HR-only — self-service lookups go through
+// my-salary-history.php instead.
+requireHrm($pdo, 'eps_view');
 
 if (empty($epsId)) {
     echo json_encode([

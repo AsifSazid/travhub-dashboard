@@ -36,8 +36,9 @@ function requireHrm(PDO $pdo, string $permissionKey, bool $isApi = true): void
  *
  * $requestedEmpId  — the employee_id from $_GET['employee_id']
  * $permissionKey   — 'hr_docs_generate' or 'hr_id_card'
+ * $isApi           — true → JSON 403 (API files); false → HTML access-restricted page (pages/*.php)
  */
-function requireHrmOrSelf(PDO $pdo, string $requestedEmpId, string $permissionKey): void
+function requireHrmOrSelf(PDO $pdo, string $requestedEmpId, string $permissionKey, bool $isApi = false): void
 {
     // Super-admin always passes (checked inside canAccess too, but be explicit).
     if ((string)($_SESSION['role'] ?? '') === '0') return;
@@ -49,8 +50,16 @@ function requireHrmOrSelf(PDO $pdo, string $requestedEmpId, string $permissionKe
     $myId = $_SESSION['user_id'] ?? '';
     if ($myId && $requestedEmpId && $myId === $requestedEmpId) return;
 
-    // Otherwise → deny (page-style HTML error, not JSON).
+    // Otherwise → deny.
     http_response_code(403);
+    if ($isApi) {
+        header('Content-Type: application/json');
+        echo json_encode([
+            'success' => false,
+            'message' => 'You do not have permission to view this employee.'
+        ]);
+        exit;
+    }
     echo '<div style="font-family:Arial,sans-serif;padding:60px;text-align:center;color:#666;">
             <h2 style="color:#dc2626;">Access Restricted</h2>
             <p>You do not have permission to view this document.</p>

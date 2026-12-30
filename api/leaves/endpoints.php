@@ -13,6 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { exit; }
 
 require '../../server/db_connection.php';
 require '../../server/permissions.php';
+require_once '../../server/company_calendar.php';
 
 // ── Auth ──────────────────────────────────────────────────
 if (empty($_SESSION['user_email'])) {
@@ -21,7 +22,9 @@ if (empty($_SESSION['user_email'])) {
     exit;
 }
 $myId   = $_SESSION['user_id']   ?? '';
-$myRole = $_SESSION['user_role'] ?? '';
+// Checks both session keys (see api/employees/get-all.php's identical fix
+// for rationale).
+$myRole = $_SESSION['user_role'] ?? $_SESSION['role'] ?? '';
 $isHR   = ($myRole === '0') || canAccess($pdo, 'hrm_employee_view');
 
 // ── Input ─────────────────────────────────────────────────
@@ -52,7 +55,7 @@ function getWorkingDays(PDO $pdo, string $from, string $to): int {
     while ($cur <= $end) {
         $dow = (int)$cur->format('N'); // 1=Mon … 7=Sun
         $ds  = $cur->format('Y-m-d');
-        if ($dow !== 5 && !isset($holidays[$ds])) { // Friday = only weekend
+        if (!isWeekendDay($dow) && !isset($holidays[$ds])) { // see server/company_calendar.php
             $count++;
         }
         $cur->modify('+1 day');
@@ -160,13 +163,16 @@ switch ($action) {
         }
 
         // Fetch leave type
-        $lt = $pdo->prepare("SELECT * FROM leave_types WHERE sys_id=?")->execute([$ltId]);
+        // #33 (2026-12-30): this used to prepare+execute the same query
+        // twice in a row, discarding the first result -- dead code/wasted
+        // round-trip, left over from an edit. Removed the redundant call.
         $ltRow = $pdo->prepare("SELECT * FROM leave_types WHERE sys_id=?");
         $ltRow->execute([$ltId]);
         $ltData = $ltRow->fetch(PDO::FETCH_ASSOC);
         if (!$ltData) jsonErr('Invalid leave type.');
 
-        $sysId = 'LA-' . strtoupper(uniqid());
+        // #32-class fix applied here too: random_bytes() instead of uniqid().
+        $sysId = 'LA-' . strtoupper(bin2hex(random_bytes(6)));
 
         $pdo->beginTransaction();
         try {
@@ -302,7 +308,7 @@ switch ($action) {
             while ($cur <= $end) {
                 $dow = (int)$cur->format('N');
                 $ds  = $cur->format('Y-m-d');
-                if ($dow !== 5 && !isset($holidays[$ds])) { // Friday = only weekend
+                if (!isWeekendDay($dow) && !isset($holidays[$ds])) { // see server/company_calendar.php
                     $attId = 'ATT-' . strtoupper(uniqid());
                     $pdo->prepare(
                         "INSERT INTO attendance
@@ -487,22 +493,28 @@ switch ($action) {
     }
 
     // ── ALL EMPLOYEES' APPROVED LEAVES FOR A YEAR (admin only) ──
+    // Fixed (2026-12-30): this previously referenced a table/columns that
+    // don't exist anywhere else in this project (leave_requests, lt.leave_name,
+    // emp.emp_name, emp.designation -- employees has no designation column).
+    // Calling this action would hard-fail with a SQL error. Rewritten to use
+    // the same schema as list_all just above (leave_applications, lt.name,
+    // emp.name), which is the correct, live table/column set.
     case 'annual_all': {
         if (!$isHR) jsonErr('Permission denied.', 403);
         $year = (int)($body['year'] ?? date('Y'));
         $from = "$year-01-01";
         $to   = "$year-12-31";
         $stmt = $pdo->prepare(
-            "SELECT lr.sys_id, lr.employee_sys_id, lr.date_from, lr.date_to,
-                    lr.status, lr.leave_type_sys_id,
-                    lt.leave_name,
-                    emp.emp_name, emp.designation
-             FROM leave_requests lr
-             LEFT JOIN leave_types lt  ON lt.sys_id = lr.leave_type_sys_id
-             LEFT JOIN employees  emp ON emp.sys_id = lr.employee_sys_id
-             WHERE lr.status = 'approved'
-               AND lr.date_from <= ? AND lr.date_to >= ?
-             ORDER BY lr.date_from ASC, emp.emp_name ASC"
+            "SELECT la.sys_id, la.employee_sys_id, la.date_from, la.date_to,
+                    la.status, la.leave_type_sys_id,
+                    lt.name AS leave_name,
+                    emp.name AS employee_name
+             FROM leave_applications la
+             LEFT JOIN leave_types lt  ON lt.sys_id  COLLATE utf8mb4_unicode_ci = la.leave_type_sys_id COLLATE utf8mb4_unicode_ci
+             LEFT JOIN employees  emp ON emp.sys_id COLLATE utf8mb4_unicode_ci = la.employee_sys_id    COLLATE utf8mb4_unicode_ci
+             WHERE la.status = 'approved'
+               AND la.date_from <= ? AND la.date_to >= ?
+             ORDER BY la.date_from ASC, emp.name ASC"
         );
         $stmt->execute([$to, $from]);
         jsonOk(['data' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'year' => $year]);

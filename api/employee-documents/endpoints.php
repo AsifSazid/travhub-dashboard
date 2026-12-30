@@ -24,7 +24,8 @@ if (empty($_SESSION['user_email'])) {
 
 $myId   = $_SESSION['user_id']   ?? '';
 $myName = $_SESSION['user_name'] ?? '';
-$isHR   = canAccess($pdo,'hrm_employee_view') || ($_SESSION['user_role']??'') === '0';
+// Checks both session keys (see get-all.php's identical fix for rationale).
+$isHR   = canAccess($pdo,'hrm_employee_view') || (($_SESSION['user_role'] ?? $_SESSION['role'] ?? '')==='0');
 
 function jsonOk(array $d): void  { echo json_encode(['success'=>true]+$d); exit; }
 function jsonErr(string $m, int $c=400): void {
@@ -79,9 +80,24 @@ switch ($action) {
         $size      = (int)$file['size'];
         $ext       = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
 
-        // Allowed extensions
-        $allowed = ['pdf','doc','docx','jpg','jpeg','png','xls','xlsx','txt'];
-        if (!in_array($ext, $allowed)) jsonErr('File type not allowed.');
+        // Allowed extensions, each mapped to the real MIME type(s) it
+        // should actually sniff as. Previously the extension allow-list and
+        // mime_content_type() were both checked but never cross-referenced
+        // -- a file named "resume.pdf" that was actually HTML/script content
+        // would pass the extension check untouched. Now both must agree.
+        $allowedMimes = [
+            'pdf'  => ['application/pdf'],
+            'doc'  => ['application/msword'],
+            'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'],
+            'jpg'  => ['image/jpeg'],
+            'jpeg' => ['image/jpeg'],
+            'png'  => ['image/png'],
+            'xls'  => ['application/vnd.ms-excel'],
+            'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+            'txt'  => ['text/plain'],
+        ];
+        if (!isset($allowedMimes[$ext])) jsonErr('File type not allowed.');
+        if (!in_array($mime, $allowedMimes[$ext], true)) jsonErr('File content does not match its extension.');
         if ($size > 10*1024*1024) jsonErr('File too large (max 10 MB).');
 
         // Store under uploads/employee-docs/{emp_sys_id}/

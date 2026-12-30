@@ -82,6 +82,13 @@ try {
         if ($departmentId) $companyRelatedInfo['department_id'] = $departmentId;
     }
     $companyRelatedInfo['updated_at'] = date('Y-m-d H:i:s');
+    // requireHrm() above already confirmed a real logged-in HR user, so a
+    // missing user_name here would mean a session bug, not an anonymous
+    // caller -- kept as a fallback (not removed) so an update never hard
+    // fails over a missing audit field, but logged so it's noticed.
+    if (empty($_SESSION['user_name'])) {
+        error_log('update.php: user_name missing from session during employee update, sys_id=' . $sysId);
+    }
     $companyRelatedInfo['updated_by'] = $_SESSION['user_name'] ?? 'system';
 
     $basicInfo = array_merge($existingBasicInfo, array_filter([

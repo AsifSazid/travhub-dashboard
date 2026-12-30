@@ -28,6 +28,12 @@
 
 session_start();
 require '../../server/db_connection.php';
+require_once '../../server/hrm_permissions.php';
+
+// This generates a bank-facing letter authorizing a real money transfer --
+// gated the same way as update-slip-flow.php's authorize/disburse actions
+// (payroll_disburse, Accounts-only). Previously had no check at all.
+requireHrm($pdo, 'payroll_disburse', true);
 
 $slipId = $_REQUEST['slip_id'] ?? '';
 if (!$slipId) {

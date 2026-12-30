@@ -39,7 +39,22 @@ if (!class_exists('OMV_SMB_Manager')) {
                 exec($cmd, $output, $return_var);
                 $outputText = implode(' ', $output);
 
-                if ($return_var !== 0 && stripos($outputText, 'NT_STATUS_OBJECT_NAME_COLLISION') === false) {
+                // (2026-12-30, Issue #7 reopened) smbclient's own shell exit
+                // code ($return_var) is NOT reliable — it comes back 0 even
+                // when the batch command actually failed (e.g. connection
+                // timeout, path-not-found). Confirmed on dev server: a
+                // connect failure reports RC=0 with "do_connect ... FAILED"
+                // text in output. So we no longer trust $return_var alone —
+                // any NT_STATUS_* (other than NAME_COLLISION, which just
+                // means "already exists") or a connection failure in the
+                // output text is treated as a real error too.
+                $isNameCollision = stripos($outputText, 'NT_STATUS_OBJECT_NAME_COLLISION') !== false;
+                $hasOtherNtStatusError = preg_match('/NT_STATUS_(?!OBJECT_NAME_COLLISION)\w+/i', $outputText) === 1;
+                $hasConnectFailure = stripos($outputText, 'do_connect') !== false
+                    || stripos($outputText, 'Connection to') !== false
+                    || stripos($outputText, 'session setup failed') !== false;
+
+                if (($return_var !== 0 && !$isNameCollision) || $hasOtherNtStatusError || $hasConnectFailure) {
                     return "Error: " . $outputText;
                 }
                 $output = [];

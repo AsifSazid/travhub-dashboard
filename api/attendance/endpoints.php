@@ -13,6 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { exit; }
 
 require '../../server/db_connection.php';
 require '../../server/permissions.php';
+require_once '../../server/company_calendar.php';
 
 date_default_timezone_set('Asia/Dhaka');
 
@@ -23,7 +24,9 @@ if (empty($_SESSION['user_email'])) {
     exit;
 }
 $myId   = $_SESSION['user_id']   ?? '';
-$myRole = $_SESSION['user_role'] ?? '';
+// Checks both session keys (see api/employees/get-all.php's identical fix
+// for rationale).
+$myRole = $_SESSION['user_role'] ?? $_SESSION['role'] ?? '';
 $isHR   = ($myRole === '0') || canAccess($pdo, 'hrm_employee_view');
 
 // ── Input ─────────────────────────────────────────────────
@@ -94,7 +97,7 @@ function buildMonthCalendar(PDO $pdo, string $empId, int $year, int $month): arr
     while ($cur <= $end) {
         $ds  = $cur->format('Y-m-d');
         $dow = (int)$cur->format('N'); // 1=Mon … 7=Sun
-        $isWeekend = ($dow === 5); // Friday only
+        $isWeekend = isWeekendDay($dow); // see server/company_calendar.php
         $isHoliday = isset($holMap[$ds]);
         $isFuture  = $ds > $today;
 
@@ -208,7 +211,17 @@ switch ($action) {
         $dt = DateTime::createFromFormat('Y-m-d', $date);
         if (!$dt) jsonErr('Invalid date format.');
 
-        $sysId = 'ATT-' . strtoupper(uniqid());
+        // #32 (2026-12-30): uniqid() has no cryptographic/collision guarantee
+        // under concurrency (it's just microtime-based). This INSERT uses
+        // ON DUPLICATE KEY UPDATE on a (employee_sys_id, date) unique key
+        // below, so a sys_id collision across employees would be extremely
+        // unlikely in practice, but we still switch to random_bytes() for a
+        // proper collision-resistant id, keeping the existing 'ATT-' prefix
+        // convention (not adopting sys_id_generator_v2.php's registry here —
+        // its 'AT' short-code is already used by air_tickets, and giving
+        // attendance its own registry entry is a bigger schema-touching
+        // change than this Low-severity item calls for).
+        $sysId = 'ATT-' . strtoupper(bin2hex(random_bytes(6)));
 
         $pdo->prepare(
             "INSERT INTO attendance (sys_id, employee_sys_id, date, check_in, check_out, status, note, marked_by)
@@ -241,9 +254,9 @@ switch ($action) {
         $stmt->execute([$date]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // Enrich: is today a weekend? (Friday only)
+        // Enrich: is today a weekend? (see server/company_calendar.php)
         $dow = (int)$dt->format('N');
-        $isWeekend = ($dow === 5);
+        $isWeekend = isWeekendDay($dow);
         $isHoliday = false;
         try {
             $hStmt = $pdo->prepare("SELECT COUNT(*) FROM office_calendar WHERE date=? AND type IN ('holiday','office_closed')");
@@ -281,7 +294,7 @@ switch ($action) {
         $att = $stmt->fetch(PDO::FETCH_ASSOC);
 
         $dow       = (int)date('N');
-        $isWeekend = ($dow === 5); // Friday only
+        $isWeekend = isWeekendDay($dow); // see server/company_calendar.php
 
         $hStmt = $pdo->prepare("SELECT title FROM office_calendar WHERE date=? AND type IN ('holiday','office_closed')");
         $hStmt->execute([$today]);
@@ -346,7 +359,8 @@ switch ($action) {
                 "UPDATE attendance SET check_in=?, status=?, marked_by=? WHERE sys_id=?"
             )->execute([$now, $status, $myId, $existing['sys_id']]);
         } else {
-            $sysId = 'ATT-' . strtoupper(uniqid());
+            // #32 — same fix as the 'mark' action above.
+            $sysId = 'ATT-' . strtoupper(bin2hex(random_bytes(6)));
             $pdo->prepare(
                 "INSERT INTO attendance (sys_id, employee_sys_id, date, check_in, status, marked_by)
                  VALUES (?,?,?,?,?,?)"

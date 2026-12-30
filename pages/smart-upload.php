@@ -382,9 +382,17 @@ async function classifyOne(file, rowIdx) {
 
   if (ext === 'pdf') {
     // PDF: Step 1 — split into pages
+    // (2026-12-30 fix) traveler_sys_id ছিল না এই request-এ — PDF-এর page
+    // সংখ্যা CLASSIFY_ASYNC_THRESHOLD-এর বেশি হলে classify-document.php-এর
+    // split handler নিজেই async job তৈরি করে (classify_jobs row), আর সেটার
+    // জন্য traveler_sys_id POST field লাগে — কিন্তু এখানে কখনো পাঠানোই হতো
+    // না, তাই "traveler_sys_id প্রয়োজন (async job তৈরির জন্য)" error আসতো।
+    // ছোট PDF/image-এর classify-action এ এটা ঠিকই append হতো, তাই শুধু
+    // multi-page async path-টাই silently fail করতো।
     const fd = new FormData();
     fd.append('action', 'split');
     fd.append('file', file);
+    fd.append('traveler_sys_id', TRAVELER_SYS_ID);
 
     let splitData;
     try {

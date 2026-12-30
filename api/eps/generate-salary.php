@@ -85,6 +85,26 @@ try {
     $epsTotalDeduct = (float)$epsData['total_deductions'];
     $epsNetSalary = (float)$epsData['net_salary'];
 
+    // ── Duplicate-salary guard (row-locked, inside this same transaction) ──
+    // A non-cancelled payroll_finals row already existing for this
+    // employee+month means a salary was already prepared for that month —
+    // block re-generation to avoid duplicate/double-payment rows. A
+    // previously 'cancelled' row for the same employee+month is fine and
+    // does not block a new one.
+    $dupStmt = $pdo->prepare("
+        SELECT sys_id
+        FROM payroll_finals
+        WHERE employee_id = ?
+          AND month = ?
+          AND status != 'cancelled'
+        LIMIT 1
+        FOR UPDATE
+    ");
+    $dupStmt->execute([$empId, $monthOfSalary]);
+    if ($dupStmt->fetch(PDO::FETCH_ASSOC)) {
+        throw new Exception('A salary slip for this employee and month already exists. Cancel it first if you need to regenerate.');
+    }
+
     $baseSalaryPayable = $includeBaseSalary ? $epsNetSalary : 0;
 
     $grossSalary = $baseSalaryPayable + $bonus + $overtime + $otherAllowances;

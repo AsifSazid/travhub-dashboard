@@ -6,7 +6,9 @@ include_once('./authenticate.php');
 require_once __DIR__ . '/../server/db_connection.php';
 require_once __DIR__ . '/../server/permissions.php';
 
-if (!canAccess($pdo, 'hrm_employee_view') && ($_SESSION['user_role'] ?? '') !== '0') {
+// Checks both session keys (see api/employees/get-all.php's identical fix
+// for rationale).
+if (!canAccess($pdo, 'hrm_employee_view') && (($_SESSION['user_role'] ?? $_SESSION['role'] ?? '') !== '0')) {
     header("Location: index.php");
     exit;
 }

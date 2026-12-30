@@ -569,8 +569,17 @@ these key names when the corresponding field is visible (do not invent alternate
 "first_name" or "family_name" — use these exact keys): "given_names" (the holder's given/first name(s), NOT
 the surname), "surname" (family name), "passport_number", "date_of_birth" (DD-MM-YYYY), "date_of_issue"
 (DD-MM-YYYY), "date_of_expiry" (DD-MM-YYYY), "place_of_birth", "issuing_authority", "nationality", "sex"
-("M" or "F"). Other fields visible but not in this list (e.g. "address", "spouse_name", "father_name",
-"mother_name") still go in doc_data under whatever descriptive key name fits.
+("M" or "F"), "permanent_address" (the holder's home/permanent address). Other fields visible but not in
+this list (e.g. "spouse_name", "father_name", "mother_name") still go in doc_data under whatever descriptive
+key name fits.
+
+Bangladeshi passport scans often include the booklet's 3rd page (scanned together with the bio-data page),
+which lists an emergency contact. When that page/section is visible, ALSO extract these exact keys when
+present: "emergency_contact_name" (name of the person to contact in an emergency),
+"emergency_contact_relationship" (their relationship to the passport holder, e.g. "Father", "Spouse"),
+"emergency_contact_telephone" (their phone number). Do not confuse this with the passport holder's own
+spouse/father/mother names already captured above — only use these keys for the page's distinct
+"Emergency Contact" section.
 
 "summary" requirements — this is NOT a generic document-type description. It MUST explicitly spell out every concrete, identifying or contact detail that is visible on the document and already present in doc_data — e.g. phone number(s), email, designation/job title, employer/company name, document number, address — written directly into the prose (not just "this is a visiting card for X, an employee of Y"). If a field is visible on the document, it must appear as a concrete value in the summary sentence, not be alluded to abstractly. Only omit a detail if it is genuinely not visible/extractable.
 

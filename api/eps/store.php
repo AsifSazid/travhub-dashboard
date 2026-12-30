@@ -91,12 +91,19 @@ try {
 
     /**
      * Prevent duplicate EPS
+     *
+     * FOR UPDATE row-locks any matching row for the rest of this already-open
+     * transaction, so two near-simultaneous requests for the same
+     * employee+effective_date can't both pass this check and insert a
+     * duplicate (the second one blocks here until the first commits, then
+     * sees the just-inserted row and fails cleanly instead of racing past).
      */
     $stmt = $pdo->prepare(
-        "SELECT id 
-         FROM eps_structures 
-         WHERE employee_id = :employee_id 
-           AND effective_date = :effective_date"
+        "SELECT id
+         FROM eps_structures
+         WHERE employee_id = :employee_id
+           AND effective_date = :effective_date
+         FOR UPDATE"
     );
     $stmt->execute([
         ':employee_id'   => $data['employee_id'],

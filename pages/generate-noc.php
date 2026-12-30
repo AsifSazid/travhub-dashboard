@@ -15,12 +15,18 @@
 include_once('./authenticate.php');
 require_once __DIR__ . '/../server/db_connection.php';
 require_once __DIR__ . '/../server/hrm_permissions.php';
+require_once __DIR__ . '/../server/document_request_guard.php';
 
 $employeeId = $_GET['employee_id'] ?? '';
 if (!$employeeId) {
     die('<div style="font-family:Arial,sans-serif;padding:60px;text-align:center;color:#666;"><h2>Missing employee</h2></div>');
 }
 requireHrmOrSelf($pdo, $employeeId, 'hr_docs_generate');
+
+// F1 (2026-12-30): direct generation is closed -- this now only renders
+// against an approved document_requests row. See server/document_request_guard.php.
+$docRequest = requireApprovedDocumentRequest($pdo, $employeeId, 'noc');
+$reqFields  = $docRequest['request_fields'];
 
 $stmt = $pdo->prepare("SELECT * FROM employees WHERE sys_id = ? LIMIT 1");
 $stmt->execute([$employeeId]);
@@ -34,10 +40,12 @@ $company = json_decode($emp['company_related_info'] ?? '{}', true) ?: [];
 function alv($v, $fallback = '[                    ]') { $v = trim((string)($v ?? '')); return $v !== '' ? htmlspecialchars($v, ENT_QUOTES, 'UTF-8') : $fallback; }
 function fmtDate($v) { if (!$v) return null; try { return (new DateTime($v))->format('d F Y'); } catch (Exception $e) { return null; } }
 
-$purpose    = $_GET['purpose']      ?? '';
-$otherText  = trim($_GET['other_reason'] ?? '');
-$dateFrom   = $_GET['date_from']    ?? '';
-$dateTo     = $_GET['date_to']      ?? '';
+// Pulled from the approved request's own saved fields, not raw $_GET, so
+// the rendered document always matches what HR actually approved.
+$purpose    = $reqFields['purpose']      ?? '';
+$otherText  = trim($reqFields['other_reason'] ?? '');
+$dateFrom   = $reqFields['date_from']    ?? '';
+$dateTo     = $reqFields['date_to']      ?? '';
 $isResigned = ($purpose === 'resigned');
 
 $fullName    = $emp['name'] ?? '';

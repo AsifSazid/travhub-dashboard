@@ -7,7 +7,11 @@ requireHrm($pdo, 'eps_manage', false);
 
 $ip_port = @file_get_contents('../ippath.txt');
 if (empty($ip_port)) {
-    $ip_port = "http://103.104.219.3:898";
+    // #36 (2026-12-30): fallback was missing the trailing slash that
+    // show-eps.php's equivalent fallback has, so if ippath.txt is ever
+    // missing on a subfolder-hosted deployment this would build a broken
+    // URL (".../898api/eps/store.php").
+    $ip_port = "http://103.104.219.3:898/";
 }
 
 $storeEpsApi = $ip_port . "api/eps/store.php";

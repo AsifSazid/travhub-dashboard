@@ -17,8 +17,16 @@ date_default_timezone_set('Asia/Dhaka');
 
 require_once '../../../server/api_bootstrap.php';
 require_once '../../../server/db_connection.php';
+require_once '../../../server/hrm_permissions.php';
 require_once '../../../server/sys_id_generator_v2.php';
 require_once '../../../server/generate_meta_data.php';
+
+// Departments are HRM master data (used across employee/payroll setup), so
+// every action here — including plain 'all'/'get' reads — requires HR
+// permission, not just a logged-in session. No department-specific
+// permission key exists yet, so we reuse hrm_employee_edit (HRM — Employees
+// group) since departments directly gate employee assignment/payroll setup.
+requireHrm($pdo, 'hrm_employee_edit', true);
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -134,6 +142,31 @@ try {
         case 'delete':
             $sysId = $body['sys_id'] ?? '';
             if (!$sysId) throw new Exception('sys_id is required');
+
+            // Dependency check (#27, 2026-12-30): employees.department_id (int)
+            // references departments.id — a delete here with no check left
+            // deleted-department employees with an orphan department_id (and
+            // their stale department_name). We look up the department's
+            // numeric id and block the delete if any employee still points
+            // to it, so the department must be reassigned on those employees
+            // first (matches the department_name column also living on
+            // employees — deleting the department would otherwise strand
+            // that label with no source of truth).
+            $deptRow = $pdo->prepare("SELECT id, name FROM departments WHERE sys_id = ?");
+            $deptRow->execute([$sysId]);
+            $dept = $deptRow->fetch(PDO::FETCH_ASSOC);
+            if (!$dept) throw new Exception('Department not found');
+
+            $depCheck = $pdo->prepare("SELECT COUNT(*) FROM employees WHERE department_id = ?");
+            $depCheck->execute([$dept['id']]);
+            $employeeCount = (int)$depCheck->fetchColumn();
+            if ($employeeCount > 0) {
+                throw new Exception(
+                    "Cannot delete '{$dept['name']}' — {$employeeCount} employee(s) are still " .
+                    "assigned to this department. Reassign them to another department first."
+                );
+            }
+
             $pdo->prepare("DELETE FROM departments WHERE sys_id=?")->execute([$sysId]);
             ob_clean();
             echo json_encode(['status' => 'success', 'message' => 'Department deleted']);

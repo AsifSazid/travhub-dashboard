@@ -22,7 +22,8 @@ if (empty($_SESSION['user_email'])) {
 }
 
 $myId  = $_SESSION['user_id']   ?? '';
-$isHR  = ($_SESSION['user_role'] ?? '') === '0' || canAccess($pdo, 'hrm_employee_view');
+// Checks both session keys (see get-all.php's identical fix for rationale).
+$isHR  = (($_SESSION['user_role'] ?? $_SESSION['role'] ?? '') === '0') || canAccess($pdo, 'hrm_employee_view');
 
 function jsonOk(array $d): void  { echo json_encode(['success' => true] + $d); exit; }
 function jsonErr(string $m, int $c = 400): void {

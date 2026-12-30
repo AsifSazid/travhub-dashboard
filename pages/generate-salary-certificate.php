@@ -9,12 +9,18 @@
 include_once('./authenticate.php');
 require_once __DIR__ . '/../server/db_connection.php';
 require_once __DIR__ . '/../server/hrm_permissions.php';
+require_once __DIR__ . '/../server/document_request_guard.php';
 
 $employeeId = $_GET['employee_id'] ?? '';
 if (!$employeeId) {
     die('<div style="font-family:Arial,sans-serif;padding:60px;text-align:center;color:#666;"><h2>Missing employee</h2></div>');
 }
 requireHrmOrSelf($pdo, $employeeId, 'hr_docs_generate');
+
+// F1 (2026-12-30): direct generation is closed -- this now only renders
+// against an approved document_requests row. See server/document_request_guard.php.
+$docRequest = requireApprovedDocumentRequest($pdo, $employeeId, 'salary_certificate');
+$reqFields  = $docRequest['request_fields'];
 
 $stmt = $pdo->prepare("SELECT * FROM employees WHERE sys_id = ? LIMIT 1");
 $stmt->execute([$employeeId]);
@@ -59,8 +65,9 @@ $refNo = str_pad((string)($emp['id'] ?? 1), 3, '0', STR_PAD_LEFT);
 $refYear = date('Y');
 
 // Optional period filter (YYYY-MM from <input type="month">)
-$periodFrom = $_GET['date_from'] ?? '';
-$periodTo   = $_GET['date_to']   ?? '';
+// Pulled from the approved request's own saved fields, not raw $_GET.
+$periodFrom = $reqFields['date_from'] ?? '';
+$periodTo   = $reqFields['date_to']   ?? '';
 function fmtMonth($ym) {
     if (!$ym) return null;
     try { return (new DateTime($ym . '-01'))->format('F Y'); } catch (Exception $e) { return null; }

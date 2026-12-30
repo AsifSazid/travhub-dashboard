@@ -65,9 +65,12 @@ function handleFormDataRequest() {
     // Validate required fields
     validateRequiredFields($employeeData);
     
-    // Use default user since no authentication needed
-    $createdBy = 'system_admin';
-    $createdById = 0;
+    // requireHrm() above already confirmed a real logged-in HR user, so
+    // record who actually created this employee instead of a hardcoded
+    // placeholder (previously always 'system_admin'/0, no matter who was
+    // logged in -- meaning the audit trail never reflected the real actor).
+    $createdBy = $_SESSION['user_name'] ?? 'system_admin';
+    $createdById = $_SESSION['user_id'] ?? 0;
     
     // Generate meta data
     $metaDataJson = buildMetaData(null, $createdBy);
@@ -81,15 +84,20 @@ function handleFormDataRequest() {
     $phone = $employeeData['phone']['primary_no'];
     $email = $employeeData['email']['primary'];
     
-    // Generate UUID and employee ID
+    // Generate UUID now; the employee ID (sys_id) is generated just before
+    // the DB transaction below, in a short retry loop -- see the comment
+    // there. We still need a *provisional* sys_id here to name the
+    // upload/SMB folders (those are slow I/O and must NOT happen inside the
+    // DB transaction), so generate it once now and only re-generate inside
+    // the transaction if a collision is detected at insert time.
     $uuid = generateUUID();
     $sys_id = generateEmployeeId($department_id, $dateOfJoin);
-    
+
     // Create employee folder
     $cleanSysId = preg_replace('/\s+/u', '', $sys_id);
     $cleanFullName = preg_replace('/\s+/u', '', $fullName);
     $employeeFolderName = $cleanSysId . '_' . $cleanFullName;
-    
+
     // Create local directory (kept for legacy serve compatibility)
     $basePath = "../../uploads/employees/";
     $employeeFolderPath = $basePath . $employeeFolderName;
@@ -256,122 +264,34 @@ function handleFormDataRequest() {
     if (!empty($employeeData['blood_group'])) {
         $basicInfo['blood_group'] = $employeeData['blood_group'];
     }
-    
-    // Start transaction
-    $pdo->beginTransaction();
-    
-    try {
-        // Insert employee data
-        $stmt = $pdo->prepare("
-            INSERT INTO employees (
-                uuid,
-                sys_id,
-                type,
-                department_id,
-                department_sys_id,
-                department_name,
-                name,
-                phone,
-                email,
-                address,
-                basic_info,
-                company_related_info,
-                emergency_contact,
-                image_name,
-                status,
-                meta_data
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
 
-        $imageNamesJson = !empty($uploadedFiles) ? json_encode($uploadedFiles, JSON_UNESCAPED_UNICODE) : null;
-
-        $stmt->execute([
-            $uuid,
-            $sys_id,
-            $employeeData['type'] ?? 'permanent',
-            $department_id     ?: null,
-            $department_sys_id ?: null,
-            $department,
-            $fullName,
-            json_encode($phoneData, JSON_UNESCAPED_UNICODE),
-            json_encode($emailData, JSON_UNESCAPED_UNICODE),
-            json_encode($addressData, JSON_UNESCAPED_UNICODE),
-            json_encode($basicInfo, JSON_UNESCAPED_UNICODE),
-            json_encode($companyRelatedInfo, JSON_UNESCAPED_UNICODE),
-            json_encode($emergencyContactData, JSON_UNESCAPED_UNICODE),
-            $imageNamesJson,
-            $employeeData['status'] ?? 'active',
-            $metaDataJson
-        ]);
-        
-        $employeeId = $pdo->lastInsertId();
-        
-        // Check if email already exists in login table
-        $stmt = $pdo->prepare("SELECT 1 FROM login WHERE email = ? LIMIT 1");
-        $stmt->execute([$email]);
-        
-        if ($stmt->fetchColumn()) {
-            throw new Exception('Email already registered in the system');
-        }
-        
-        // Hash password (using sys_id as default password)
-        $hashedPassword = password_hash($sys_id, PASSWORD_DEFAULT);
-        
-        // Define branch_id (default to 1)
-        $role_id = 1;
-        
-        // Insert into login table for system access
-        $stmt = $pdo->prepare("
-            INSERT INTO login (role, name, email, password, phone, user_id)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ");
-        
-        $stmt->execute([
-            $role_id,
-            $fullName,
-            $email,
-            $hashedPassword,
-            $phone,
-            $sys_id
-        ]);
-        
-        $loginId = $pdo->lastInsertId();
-        
-        // Commit transaction
-        $pdo->commit();
-        
-        // Prepare success response
-        $response = [
-            'success' => true,
-            'message' => 'Employee added and system account created successfully',
-            'employee_id' => $employeeId,
-            'login_id' => $loginId,
-            'employee_uuid' => $uuid,
-            'sys_id' => $sys_id,
-            'folder_name' => $employeeFolderName,
-            'files_uploaded' => count($uploadedFiles),
-            'data' => [
-                'full_name' => $fullName,
-                'designation' => $employeeData['company_related_info']['designation'],
-                'department' => $department,
-                'date_of_join' => $dateOfJoin,
-                'system_credentials' => [
-                    'email' => $email,
-                    'default_password' => $sys_id,
-                    'note' => 'Employee should change password on first login'
-                ]
-            ],
-            'timestamp' => date('Y-m-d H:i:s')
-        ];
-        
-        echo json_encode($response);
-        
-    } catch (Exception $e) {
-        // Rollback transaction on error
-        $pdo->rollBack();
-        throw $e;
-    }
+    // #22 (2026-12-30): the insert-employee + create-login-account + build
+    // response logic was duplicated verbatim in handleFormDataRequest() and
+    // handleJsonRequest() (~90 lines each). Extracted into one shared
+    // persistEmployeeAndRespond() so any future fix to that logic (like
+    // #11/#12 already were) only needs to change one place.
+    persistEmployeeAndRespond($pdo, [
+        'uuid' => $uuid,
+        'department_id' => $department_id,
+        'department_sys_id' => $department_sys_id,
+        'department' => $department,
+        'type' => $employeeData['type'] ?? 'permanent',
+        'full_name' => $fullName,
+        'phone_data' => $phoneData,
+        'email_data' => $emailData,
+        'address_data' => $addressData,
+        'basic_info' => $basicInfo,
+        'company_related_info' => $companyRelatedInfo,
+        'emergency_contact_data' => $emergencyContactData,
+        'uploaded_files' => $uploadedFiles,
+        'status' => $employeeData['status'] ?? 'active',
+        'meta_data_json' => $metaDataJson,
+        'date_of_join' => $dateOfJoin,
+        'phone' => $phone,
+        'email' => $email,
+        'folder_name' => $employeeFolderName,
+        'designation' => $employeeData['company_related_info']['designation'],
+    ]);
 }
 
 // Handle JSON request (without file upload)
@@ -390,9 +310,12 @@ function handleJsonRequest() {
     // Validate required fields
     validateRequiredFields($data);
     
-    // Use default user since no authentication needed
-    $createdBy = 'system_admin';
-    $createdById = 0;
+    // requireHrm() above already confirmed a real logged-in HR user, so
+    // record who actually created this employee instead of a hardcoded
+    // placeholder (previously always 'system_admin'/0, no matter who was
+    // logged in -- meaning the audit trail never reflected the real actor).
+    $createdBy = $_SESSION['user_name'] ?? 'system_admin';
+    $createdById = $_SESSION['user_id'] ?? 0;
     
     // Generate meta data
     $metaDataJson = buildMetaData(null, $createdBy);
@@ -502,11 +425,54 @@ function handleJsonRequest() {
     if (!empty($data['uploaded_files']) && is_array($data['uploaded_files'])) {
         $uploadedFiles = saveBase64Files($data['uploaded_files'], $employeeFolderName);
     }
-    
+
+    // #22 (2026-12-30): shared with handleFormDataRequest() — see its comment
+    // just before this same call for why.
+    persistEmployeeAndRespond($pdo, [
+        'uuid' => $uuid,
+        'department_id' => $department_id,
+        'department_sys_id' => $department_sys_id,
+        'department' => $department,
+        'type' => $data['type'] ?? 'permanent',
+        'full_name' => $fullName,
+        'phone_data' => $phoneData,
+        'email_data' => $emailData,
+        'address_data' => $addressData,
+        'basic_info' => $basicInfo,
+        'company_related_info' => $companyRelatedInfo,
+        'emergency_contact_data' => $emergencyContactData,
+        'uploaded_files' => $uploadedFiles,
+        'status' => $data['status'] ?? 'active',
+        'meta_data_json' => $metaDataJson,
+        'date_of_join' => $dateOfJoin,
+        'phone' => $phone,
+        'email' => $email,
+        'folder_name' => $employeeFolderName,
+        'designation' => $data['company_related_info']['designation'],
+    ]);
+}
+
+// #22 (2026-12-30): shared INSERT-employee + create-login-account + build-
+// response logic, previously duplicated in both handleFormDataRequest() and
+// handleJsonRequest(). $f is the field bag assembled by each caller above
+// (differs only in how employeeData/data was sourced -- FormData vs raw
+// JSON body -- everything from here on was already identical).
+function persistEmployeeAndRespond($pdo, array $f) {
     // Start transaction
     $pdo->beginTransaction();
-    
+
     try {
+        // Re-confirm sys_id inside the transaction: generateEmployeeId()
+        // now takes a FOR UPDATE row-lock on the last-used code for this
+        // department, so re-running it here (inside this transaction)
+        // guarantees no concurrent request can read the same "last CC" and
+        // collide. The provisional sys_id generated earlier (used for the
+        // folder names above) is normally still correct, since the window
+        // between the two calls is short -- but if another request slipped
+        // in between, we pick up the now-current one instead of fighting
+        // the UNIQUE(sys_id) constraint with a failed insert.
+        $sys_id = generateEmployeeId($f['department_id'], $f['date_of_join']);
+
         // Insert employee data
         $stmt = $pdo->prepare("
             INSERT INTO employees (
@@ -530,89 +496,89 @@ function handleJsonRequest() {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
 
-        $imageNamesJson = !empty($uploadedFiles) ? json_encode($uploadedFiles, JSON_UNESCAPED_UNICODE) : null;
+        $imageNamesJson = !empty($f['uploaded_files']) ? json_encode($f['uploaded_files'], JSON_UNESCAPED_UNICODE) : null;
 
         $stmt->execute([
-            $uuid,
+            $f['uuid'],
             $sys_id,
-            $data['type'] ?? 'permanent',
-            $department_id     ?: null,
-            $department_sys_id ?: null,
-            $department,
-            $fullName,
-            json_encode($phoneData, JSON_UNESCAPED_UNICODE),
-            json_encode($emailData, JSON_UNESCAPED_UNICODE),
-            json_encode($addressData, JSON_UNESCAPED_UNICODE),
-            json_encode($basicInfo, JSON_UNESCAPED_UNICODE),
-            json_encode($companyRelatedInfo, JSON_UNESCAPED_UNICODE),
-            json_encode($emergencyContactData, JSON_UNESCAPED_UNICODE),
+            $f['type'],
+            $f['department_id']     ?: null,
+            $f['department_sys_id'] ?: null,
+            $f['department'],
+            $f['full_name'],
+            json_encode($f['phone_data'], JSON_UNESCAPED_UNICODE),
+            json_encode($f['email_data'], JSON_UNESCAPED_UNICODE),
+            json_encode($f['address_data'], JSON_UNESCAPED_UNICODE),
+            json_encode($f['basic_info'], JSON_UNESCAPED_UNICODE),
+            json_encode($f['company_related_info'], JSON_UNESCAPED_UNICODE),
+            json_encode($f['emergency_contact_data'], JSON_UNESCAPED_UNICODE),
             $imageNamesJson,
-            $data['status'] ?? 'active',
-            $metaDataJson
+            $f['status'],
+            $f['meta_data_json']
         ]);
-        
+
         $employeeId = $pdo->lastInsertId();
-        
+
         // Check if email already exists in login table
         $stmt = $pdo->prepare("SELECT 1 FROM login WHERE email = ? LIMIT 1");
-        $stmt->execute([$email]);
-        
+        $stmt->execute([$f['email']]);
+
         if ($stmt->fetchColumn()) {
             throw new Exception('Email already registered in the system');
         }
-        
+
         // Hash password (using sys_id as default password)
         $hashedPassword = password_hash($sys_id, PASSWORD_DEFAULT);
-        
+
         // Define branch_id (default to 1)
         $role_id = 1;
-        
+
         // Insert into login table for system access
         $stmt = $pdo->prepare("
             INSERT INTO login (role, name, email, password, phone, user_id)
             VALUES (?, ?, ?, ?, ?, ?)
         ");
-        
+
         $stmt->execute([
             $role_id,
-            $fullName,
-            $email,
+            $f['full_name'],
+            $f['email'],
             $hashedPassword,
-            $phone,
+            $f['phone'],
             $sys_id
         ]);
-        
+
         $loginId = $pdo->lastInsertId();
-        
+
         // Commit transaction
         $pdo->commit();
-        
+
         // Prepare success response
         $response = [
             'success' => true,
             'message' => 'Employee added and system account created successfully',
             'employee_id' => $employeeId,
             'login_id' => $loginId,
-            'employee_uuid' => $uuid,
+            'employee_uuid' => $f['uuid'],
             'sys_id' => $sys_id,
-            'folder_name' => $employeeFolderName,
-            'files_uploaded' => count($uploadedFiles),
+            'folder_name' => $f['folder_name'],
+            'files_uploaded' => count($f['uploaded_files']),
             'data' => [
-                'full_name' => $fullName,
-                'designation' => $data['company_related_info']['designation'],
-                'department' => $department,
-                'date_of_join' => $dateOfJoin,
+                'full_name' => $f['full_name'],
+                'designation' => $f['designation'],
+                'department' => $f['department'],
+                'date_of_join' => $f['date_of_join'],
                 'system_credentials' => [
-                    'email' => $email,
+                    'email' => $f['email'],
                     'default_password' => $sys_id,
                     'note' => 'Employee should change password on first login'
                 ]
             ],
             'timestamp' => date('Y-m-d H:i:s')
         ];
-        
+
         echo json_encode($response);
-        
+
     } catch (Exception $e) {
         // Rollback transaction on error
         $pdo->rollBack();

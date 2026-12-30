@@ -27,13 +27,20 @@ function generateEmployeeId(int $department, string $joiningDate): string
     */
     $deptPrefix = "EMP-{$department}";
 
-    // Find last CC for this department (ignore MMYY)
+    // Row-lock the matching rows for the duration of the caller's transaction,
+    // the same way sys_id_generator_v2.php does it for the traveler module --
+    // without this, two concurrent employee-creation requests can both read
+    // the same "last CC" and compute the same next sys_id, colliding on the
+    // table's UNIQUE(sys_id) key (a correctness bug, not silent duplication,
+    // but still worth closing). Caller MUST run this inside
+    // $pdo->beginTransaction() / commit() for the lock to have any effect.
     $stmt = $pdo->prepare("
         SELECT sys_id
         FROM employees
         WHERE sys_id LIKE ?
         ORDER BY CAST(SUBSTRING(sys_id, -2) AS UNSIGNED) DESC
         LIMIT 1
+        FOR UPDATE
     ");
     $stmt->execute([$deptPrefix . '%']);
     $lastEmployeeId = $stmt->fetchColumn();

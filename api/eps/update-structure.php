@@ -56,9 +56,14 @@ try {
     }
 
     // 2. Guard: no OTHER record for same employee + new effective_date
+    // FOR UPDATE row-locks any match for the rest of this transaction (same
+    // fix as api/eps/store.php) so two near-simultaneous edits of the same
+    // employee can't both pass this check and insert duplicate versions for
+    // the same effective_date.
     $stmt = $pdo->prepare(
         "SELECT id FROM eps_structures
-         WHERE employee_id = ? AND effective_date = ? AND sys_id != ?"
+         WHERE employee_id = ? AND effective_date = ? AND sys_id != ?
+         FOR UPDATE"
     );
     $stmt->execute([$existing['employee_id'], $data['effective_date'], $data['eps_sys_id']]);
     if ($stmt->fetch()) {

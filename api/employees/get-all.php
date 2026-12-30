@@ -15,7 +15,13 @@ if (empty($_SESSION['user_email'])) {
     exit;
 }
 
-$isHR  = canAccess($pdo, 'hrm_employee_view') || ($_SESSION['user_role'] ?? '') === '0';
+// Checks both session keys -- canAccess() itself already checks 'role'
+// internally, but this file's own manual super-admin check only checked
+// 'user_role'. The login app currently sets both keys, so this was not an
+// active bug, but any login path that someday sets only one would silently
+// break access -- checking both here is defensive, matches the pattern in
+// pages/profile/_init.php.
+$isHR  = canAccess($pdo, 'hrm_employee_view') || (($_SESSION['user_role'] ?? $_SESSION['role'] ?? '') === '0');
 if (!$isHR) {
     http_response_code(403);
     echo json_encode(['success'=>false,'message'=>'Permission denied.']);
@@ -27,18 +33,35 @@ $allowed = ['active','inactive','all'];
 if (!in_array($status, $allowed)) $status = 'active';
 
 try {
-    $where  = $status === 'all' ? '' : "WHERE e.status = '$status'";
-    $stmt   = $pdo->query(
-        "SELECT e.sys_id,
-                e.name,
-                e.department_name,
-                JSON_UNQUOTE(JSON_EXTRACT(e.company_related_info,'$.designation')) AS designation,
-                e.status,
-                e.profile_photo
-         FROM employees e
-         $where
-         ORDER BY e.name"
-    );
+    // Parameterized (2026-12-30) instead of interpolating $status directly
+    // into the SQL string. The 3-value allow-list above already made this
+    // safe in practice, but a prepared statement is the correct pattern
+    // regardless of what currently constrains the input.
+    if ($status === 'all') {
+        $stmt = $pdo->query(
+            "SELECT e.sys_id,
+                    e.name,
+                    e.department_name,
+                    JSON_UNQUOTE(JSON_EXTRACT(e.company_related_info,'$.designation')) AS designation,
+                    e.status,
+                    e.profile_photo
+             FROM employees e
+             ORDER BY e.name"
+        );
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT e.sys_id,
+                    e.name,
+                    e.department_name,
+                    JSON_UNQUOTE(JSON_EXTRACT(e.company_related_info,'$.designation')) AS designation,
+                    e.status,
+                    e.profile_photo
+             FROM employees e
+             WHERE e.status = ?
+             ORDER BY e.name"
+        );
+        $stmt->execute([$status]);
+    }
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     echo json_encode(['success'=>true, 'employees'=>$rows]);
 } catch (Throwable $ex) {

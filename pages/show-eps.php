@@ -1,16 +1,25 @@
 <?php
 include_once('./authenticate.php');
-
-$ip_port = @file_get_contents('../ippath.txt');
-if (empty($ip_port)) {
-    $ip_port = "http://103.104.219.3:898/";
-}
+require_once __DIR__ . '/../server/db_connection.php';
+require_once __DIR__ . '/../server/hrm_permissions.php';
 
 if (!isset($_GET['eps_id']) || empty($_GET['eps_id'])) {
     die('EPS ID missing');
 }
 
 $eps_id = $_GET['eps_id'];
+
+// Self-check: resolve eps_id -> employee_id so an employee can view their
+// own salary structure/history, while anyone else needs eps_view (HR/Accounts).
+$epsOwnerStmt = $pdo->prepare("SELECT employee_id FROM eps_structures WHERE sys_id = ? LIMIT 1");
+$epsOwnerStmt->execute([$eps_id]);
+$epsOwnerEmployeeId = $epsOwnerStmt->fetchColumn();
+requireHrmOrSelf($pdo, (string)($epsOwnerEmployeeId ?: ''), 'eps_view');
+
+$ip_port = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) {
+    $ip_port = "http://103.104.219.3:898/";
+}
 
 $singleEpsApi     = $ip_port . "api/eps/get-eps.php?eps_id=" . urlencode($eps_id);
 $salaryHistoryApi = $ip_port . "api/eps/salary-history.php?eps_id=" . urlencode($eps_id);
@@ -588,6 +597,16 @@ $epsNetSalary = (float)($emp['net_salary'] ?? 0);
                                                 <i class="fas fa-paper-plane"></i>
                                                 Sent to Bank
                                             </span>
+                                            <button onclick="openDisburseModal('<?php echo safeText($slipId); ?>')"
+                                                    class="inline-flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm rounded-lg transition">
+                                                <i class="fas fa-money-check-dollar"></i>
+                                                Disburse (Debit Our Account)
+                                            </button>
+                                        <?php elseif ($workflowStatus === 'paid'): ?>
+                                            <span class="px-4 py-2 bg-teal-100 text-teal-700 text-sm rounded-lg font-semibold">
+                                                <i class="fas fa-circle-check"></i>
+                                                Disbursed
+                                            </span>
                                             <button onclick="updateSlipFlow('<?php echo safeText($slipId); ?>', 'collect')"
                                                     class="inline-flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg transition">
                                                 <i class="fas fa-hand-holding-dollar"></i>
@@ -607,16 +626,6 @@ $epsNetSalary = (float)($emp['net_salary'] ?? 0);
                                             <span class="px-4 py-2 bg-amber-100 text-amber-700 text-sm rounded-lg font-semibold">
                                                 <i class="fas fa-circle-check"></i>
                                                 Verified
-                                            </span>
-                                            <button onclick="openDisburseModal('<?php echo safeText($slipId); ?>')"
-                                                    class="inline-flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm rounded-lg transition">
-                                                <i class="fas fa-money-check-dollar"></i>
-                                                Disburse (Debit Our Account)
-                                            </button>
-                                        <?php elseif ($workflowStatus === 'paid'): ?>
-                                            <span class="px-4 py-2 bg-teal-100 text-teal-700 text-sm rounded-lg font-semibold">
-                                                <i class="fas fa-circle-check"></i>
-                                                Disbursed
                                             </span>
                                         <?php endif; ?>
                                     </div>

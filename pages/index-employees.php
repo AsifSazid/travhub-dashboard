@@ -240,6 +240,18 @@ $allEmployee = $ip_port . "api/employees/all-employees.php";
     <script>
         const API_URL_FOR_ALL_CLIENTS = "<?php echo $allEmployee; ?>";
 
+        // Employee/phone/email/department/type values below come straight from
+        // the DB (server-side, not sanitized on save) and are rendered via
+        // innerHTML template literals -- without escaping, a stored
+        // "<script>"/onerror payload in any of those fields would execute in
+        // every viewer's browser. escapeHtml() neutralizes the five HTML
+        // metacharacters before interpolation.
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
         // Employee
         const tableBody = document.getElementById('employeeTableBody');
         const modalOverlay = document.getElementById('modalOverlay');
@@ -290,48 +302,48 @@ $allEmployee = $ip_port . "api/employees/all-employees.php";
                 tr.innerHTML = `
                     <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${index + 1}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
-                        <a href="show-employees.php?employee_id=${employee.sys_id}" title="Details">
-                            ${employee.sys_id || 'No ID'}
+                        <a href="show-employees.php?employee_id=${encodeURIComponent(employee.sys_id)}" title="Details">
+                            ${escapeHtml(employee.sys_id || 'No ID')}
                         </a>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
-                        <a href="show-employees.php?employee_id=${employee.sys_id}" title="Details">
-                            ${employee.name || 'No Name'}
+                        <a href="show-employees.php?employee_id=${encodeURIComponent(employee.sys_id)}" title="Details">
+                            ${escapeHtml(employee.name || 'No Name')}
                         </a>
                     </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">${primaryPhone}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${primaryEmail}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 uppercase">${employee.department_name || 'Unknown'}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 uppercase">${employee.type || 'Unknown'}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">${escapeHtml(primaryPhone)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${escapeHtml(primaryEmail)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 uppercase">${escapeHtml(employee.department_name || 'Unknown')}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 uppercase">${escapeHtml(employee.type || 'Unknown')}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         <div class="flex items-center gap-3 flex-wrap">
-                            <a href="show-employees.php?employee_id=${employee.sys_id}" title="View Profile" class="text-gray-500 hover:text-blue-600">
+                            <a href="show-employees.php?employee_id=${encodeURIComponent(employee.sys_id)}" title="View Profile" class="text-gray-500 hover:text-blue-600">
                                 <i class="fas fa-eye"></i>
                             </a>
                             <button onclick='viewFirstCredentials(${JSON.stringify(employee)})' title="Credentials" class="text-gray-500 hover:text-yellow-600">
                                 <i class="fa-solid fa-key"></i>
                             </button>
-                            <a href="edit-employee.php?sys_id=${employee.sys_id}" title="Edit" class="text-gray-500 hover:text-green-600">
+                            <a href="edit-employee.php?sys_id=${encodeURIComponent(employee.sys_id)}" title="Edit" class="text-gray-500 hover:text-green-600">
                                 <i class="fas fa-pen"></i>
                             </a>
                             <div class="relative inline-block" x-data="undefined">
-                                <button onclick="toggleDocMenu('${employee.sys_id}')" title="Documents" class="text-gray-500 hover:text-indigo-600 flex items-center gap-1 text-xs font-medium border border-gray-200 rounded px-2 py-1 hover:border-indigo-300 hover:bg-indigo-50 transition">
+                                <button onclick="toggleDocMenu('${escapeHtml(employee.sys_id)}')" title="Documents" class="text-gray-500 hover:text-indigo-600 flex items-center gap-1 text-xs font-medium border border-gray-200 rounded px-2 py-1 hover:border-indigo-300 hover:bg-indigo-50 transition">
                                     <i class="fas fa-file-alt"></i> Docs <i class="fas fa-chevron-down text-[10px]"></i>
                                 </button>
-                                <div id="doc-menu-${employee.sys_id}" class="hidden absolute right-0 top-8 bg-white border border-gray-200 rounded-lg shadow-lg z-20 w-52 py-1">
-                                    <a href="generate-id-card.php?employee_id=${employee.sys_id}" target="_blank"
+                                <div id="doc-menu-${escapeHtml(employee.sys_id)}" class="hidden absolute right-0 top-8 bg-white border border-gray-200 rounded-lg shadow-lg z-20 w-52 py-1">
+                                    <a href="generate-id-card.php?employee_id=${encodeURIComponent(employee.sys_id)}" target="_blank"
                                        class="flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                         <i class="fas fa-id-card text-blue-500 w-4"></i> ID Card
                                     </a>
-                                    <button onclick="openAppointmentLetterAuto('${employee.sys_id}', '${(employee.type || '').replace(/'/g,"\\'")}')"
+                                    <button onclick="openAppointmentLetterAuto('${escapeHtml(employee.sys_id)}', '${escapeHtml((employee.type || '').replace(/'/g,"\\'"))}')"
                                             class="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                         <i class="fas fa-file-signature text-green-500 w-4"></i> Appointment Letter
                                     </button>
-                                    <button onclick="openSalaryModal('${employee.sys_id}', '${employee.name?.replace(/'/g,"\\'")}')"
+                                    <button onclick="openSalaryModal('${escapeHtml(employee.sys_id)}', '${escapeHtml(employee.name?.replace(/'/g,"\\'"))}')"
                                             class="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                         <i class="fas fa-money-check-alt text-purple-500 w-4"></i> Salary Certificate
                                     </button>
-                                    <button onclick="openNocModal('${employee.sys_id}', '${employee.name?.replace(/'/g,"\\'")}')"
+                                    <button onclick="openNocModal('${escapeHtml(employee.sys_id)}', '${escapeHtml(employee.name?.replace(/'/g,"\\'"))}')"
                                             class="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                         <i class="fas fa-stamp text-orange-500 w-4"></i> NOC
                                     </button>
@@ -358,12 +370,12 @@ $allEmployee = $ip_port . "api/employees/all-employees.php";
                 <div class="space-y-4">
                     <div>
                         <p class="text-sm text-gray-500">Employee ID</p>
-                        <p class="text-lg font-semibold text-gray-800">${employee.sys_id}</p>
+                        <p class="text-lg font-semibold text-gray-800">${escapeHtml(employee.sys_id)}</p>
                     </div>
-        
+
                     <div>
                         <p class="text-sm text-gray-500">Email</p>
-                        <p class="text-lg font-semibold text-gray-800">${primaryEmail}</p>
+                        <p class="text-lg font-semibold text-gray-800">${escapeHtml(primaryEmail)}</p>
                     </div>
         
                     <div class="pt-3 border-t">

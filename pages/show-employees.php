@@ -1,11 +1,16 @@
 <?php
 include_once('./authenticate.php');
+require_once __DIR__ . '/../server/db_connection.php';
+require_once __DIR__ . '/../server/hrm_permissions.php';
+
+$employeeId = $_GET['employee_id'] ?? '';
+
+requireHrmOrSelf($pdo, $employeeId, 'hrm_employee_view');
+
 $ip_port = @file_get_contents('../ippath.txt');
 if (empty($ip_port)) {
     $ip_port = "http://103.104.219.3:898";
 }
-
-$employeeId = $_GET['employee_id'];
 
 // $showEmployeeApi = $ip_port . "api/employees/show.php";
 $getEmployeeApi = $ip_port . "api/employees/get-employee.php?employee_id=$employeeId";
@@ -439,7 +444,16 @@ if ($response) {
     <script src="../assets/js/script.js?time=<?php echo time(); ?>"></script>
     <script>
         const GET_EMPLOYEE_INFO_API = "<?php echo $getEmployeeApi; ?>";
-        
+
+        // DB-sourced values below (email/phone/location) are rendered via
+        // innerHTML template literals without escaping -- a stored payload
+        // in any of those fields would execute in every viewer's browser.
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
         // Tab switching functionality
         document.addEventListener('DOMContentLoaded', function() {
             const tabButtons = document.querySelectorAll('.tab-button');
@@ -577,21 +591,21 @@ if ($response) {
                         const primaryEmail = emailData.primary || '';
                         if (primaryEmail) {
                             emailLink.href = `mailto:${primaryEmail}`;
-                            emailLink.innerHTML = `<i class="fas fa-envelope mr-2"></i><span>${primaryEmail}</span>`;
+                            emailLink.innerHTML = `<i class="fas fa-envelope mr-2"></i><span>${escapeHtml(primaryEmail)}</span>`;
                         }
                         
                         const phoneLink = document.getElementById('employeePhone');
                         const primaryPhone = phoneData.primary_no || '';
                         if (primaryPhone) {
                             phoneLink.href = `tel:${primaryPhone}`;
-                            phoneLink.innerHTML = `<i class="fas fa-phone mr-2"></i><span>${formatPhoneNumber(primaryPhone)}</span>`;
+                            phoneLink.innerHTML = `<i class="fas fa-phone mr-2"></i><span>${escapeHtml(formatPhoneNumber(primaryPhone))}</span>`;
                         }
                         
                         const locationLink = document.getElementById('employeeLocation');
                         const city = addressData.city || '';
                         const country = addressData.country || '';
                         const locationText = city && country ? `${city}, ${country}` : (city || country || 'Unknown');
-                        locationLink.innerHTML = `<i class="fas fa-map-marker-alt mr-2"></i><span>${locationText}</span>`;
+                        locationLink.innerHTML = `<i class="fas fa-map-marker-alt mr-2"></i><span>${escapeHtml(locationText)}</span>`;
                         
                         // About section
                         document.getElementById('sysId').textContent = employee.sys_id || 'EMP-0000000';

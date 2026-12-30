@@ -1,25 +1,27 @@
 <?php
 // PATH: /api/eps/update-slip-flow.php
 //
-// ============= REDESIGNED WORKFLOW (per user's real-world process) =============
-// prepared -> authorized -> collected -> verified -> paid
+// ============= WORKFLOW (per user's real-world process, 2026-12-30) =============
+// prepared -> authorized -> paid (disburse) -> collected -> verified
 //
 //   prepared   generate-salary.php created the slip. No money has moved.
-//   authorized An Authorization Letter was sent to the bank, instructing it
-//              to credit the employee. Still no money moved from OUR side --
-//              this just means the bank has been asked to act.
-//   collected  The EMPLOYEE confirms money landed in their account (the bank
-//              acted on the letter).
-//   verified   The COMPANY (accounts/HR) verifies the employee's claim is
-//              correct before treating it as final.
-//   paid       DISBURSEMENT. Only NOW does the company's own account
-//              actually get debited -- this is the only step that touches
-//              ac_banking / ac_banking_stmts / financial_entries. Everything
-//              before this is just workflow tracking; the money movement
-//              intentionally happens last, once verified.
+//              (HR: payroll_create)
+//   authorized Accounts sends an Authorization Letter to the bank,
+//              instructing it to credit the employee. Still no money moved
+//              from OUR side -- this just means the bank has been asked to
+//              act. (Accounts: payroll_disburse)
+//   paid       DISBURSEMENT. Accounts actually debits the company's own
+//              account now -- this is the only step that touches
+//              ac_banking / ac_banking_stmts / financial_entries.
+//              (Accounts: payroll_disburse)
+//   collected  The EMPLOYEE confirms money landed in their account ("Received"
+//              button) -- self-service, no money movement, just a status
+//              update on their own slip. (Employee: self, or HR: payroll_view)
+//   verified   HR gives the final sign-off that the employee's claim is
+//              correct. (HR: payroll_create)
 //
-// This matches the real sequence: the company doesn't debit its own books
-// until it has independently verified the bank actually paid the employee.
+// Money moves exactly once, at 'disburse' (-> status 'paid'), gated to
+// Accounts only. Everything else is workflow tracking.
 
 session_start();
 
@@ -28,6 +30,7 @@ require '../../server/uuid_with_system_id_generator.php';
 require_once '../../server/sys_id_generator_v2.php';
 require '../../server/generate_meta_data.php';
 require_once '../../server/finance_helpers.php'; // isInstrumentMethod(), postBankLegV2()
+require_once '../../server/hrm_permissions.php';
 
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -53,7 +56,7 @@ if (empty($slipId) || empty($action)) {
     exit;
 }
 
-$allowedActions = ['authorize', 'collect', 'verify', 'disburse'];
+$allowedActions = ['authorize', 'disburse', 'collect', 'verify'];
 
 if (!in_array($action, $allowedActions)) {
     echo json_encode([
@@ -62,6 +65,20 @@ if (!in_array($action, $allowedActions)) {
     ]);
     exit;
 }
+
+// ── Permission gate, per-action ──
+// authorize/disburse: Accounts only (money-adjacent actions).
+// verify: HR only (final sign-off).
+// collect: the employee themself (self-service "Received" confirmation), or
+// HR/Accounts on their behalf -- looked up by the slip's own employee_id
+// below, after the row is fetched (FOR UPDATE), so this check happens
+// right before each branch instead of up-front.
+if (in_array($action, ['authorize', 'disburse'], true)) {
+    requireHrm($pdo, 'payroll_disburse');
+} elseif ($action === 'verify') {
+    requireHrm($pdo, 'payroll_create');
+}
+// 'collect' is gated further down, once we know the slip's employee_id.
 
 try {
     $pdo->beginTransaction();
@@ -107,44 +124,9 @@ try {
         $update->execute([$userInfo, $slipId]);
     }
 
-    if ($action === 'collect') {
-        if ($currentStatus !== 'authorized') {
-            throw new Exception('Salary must be authorized before it can be marked as collected');
-        }
-
-        // The EMPLOYEE is confirming money landed in their account. Still
-        // no movement on the company's own books.
-        $update = $pdo->prepare("
-            UPDATE payroll_finals
-            SET 
-                status = 'collected',
-                collected_info = ?
-            WHERE sys_id = ?
-        ");
-        $update->execute([$userInfo, $slipId]);
-    }
-
-    if ($action === 'verify') {
-        if ($currentStatus !== 'collected') {
-            throw new Exception('Salary must be collected before it can be verified');
-        }
-
-        // NOTE: verified_info is a new column -- verify payroll_finals has
-        // it before deploying this (ALTER TABLE payroll_finals ADD COLUMN
-        // verified_info TEXT NULL if it doesn't exist yet).
-        $update = $pdo->prepare("
-            UPDATE payroll_finals
-            SET 
-                status = 'verified',
-                verified_info = ?
-            WHERE sys_id = ?
-        ");
-        $update->execute([$userInfo, $slipId]);
-    }
-
     if ($action === 'disburse') {
-        if ($currentStatus !== 'verified') {
-            throw new Exception('Salary must be verified before disbursement');
+        if ($currentStatus !== 'authorized') {
+            throw new Exception('Salary must be authorized before disbursement');
         }
 
         // ================= DISBURSEMENT — the only step that moves money =================
@@ -222,6 +204,56 @@ try {
             SET 
                 status = 'paid',
                 disbursed_info = ?
+            WHERE sys_id = ?
+        ");
+        $update->execute([$userInfo, $slipId]);
+    }
+
+    if ($action === 'collect') {
+        if ($currentStatus !== 'paid') {
+            throw new Exception('Salary must be disbursed before it can be marked as received');
+        }
+
+        // Self-service gate: the employee confirming receipt of their OWN
+        // slip, or HR/Accounts acting on their behalf. Checked here (not
+        // up-front, and not via requireHrmOrSelf()) because we need the
+        // slip's own employee_id -- which we only have once the row is
+        // fetched inside this already-open transaction -- and because
+        // requireHrmOrSelf() calls exit() directly on denial, which would
+        // leave this transaction open/uncommitted instead of rolling back.
+        $isSuperAdmin = (string)($_SESSION['role'] ?? '') === '0';
+        $isHrOrAccounts = canAccess($pdo, 'payroll_view');
+        $isOwnSlip = !empty($_SESSION['user_id']) && $_SESSION['user_id'] === $salary['employee_id'];
+        if (!$isSuperAdmin && !$isHrOrAccounts && !$isOwnSlip) {
+            throw new Exception('You do not have permission to mark this slip as received');
+        }
+
+        // The EMPLOYEE is confirming money landed in their account. No
+        // further movement on the company's own books -- that already
+        // happened at 'disburse'.
+        $update = $pdo->prepare("
+            UPDATE payroll_finals
+            SET
+                status = 'collected',
+                collected_info = ?
+            WHERE sys_id = ?
+        ");
+        $update->execute([$userInfo, $slipId]);
+    }
+
+    if ($action === 'verify') {
+        if ($currentStatus !== 'collected') {
+            throw new Exception('Salary must be marked as received before it can be verified');
+        }
+
+        // NOTE: verified_info is a new column -- verify payroll_finals has
+        // it before deploying this (ALTER TABLE payroll_finals ADD COLUMN
+        // verified_info TEXT NULL if it doesn't exist yet).
+        $update = $pdo->prepare("
+            UPDATE payroll_finals
+            SET
+                status = 'verified',
+                verified_info = ?
             WHERE sys_id = ?
         ");
         $update->execute([$userInfo, $slipId]);
