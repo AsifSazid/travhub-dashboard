@@ -129,7 +129,7 @@ $isSuperAdmin = (string)($_SESSION['role'] ?? '') === '0';
                     <td class="px-4 py-3 text-xs text-gray-500">${j.created_at}</td>
                     <td class="px-4 py-3 text-sm">
                         ${j.status === 'completed'
-                            ? `<a href="smart-upload.php?traveler_id=${encodeURIComponent(j.traveler_sys_id)}&review_job=${j.job_id}" class="text-blue-600 hover:underline">Review &amp; Commit</a>`
+                            ? `<a href="smart-upload.php?traveler=${encodeURIComponent(j.traveler_sys_id)}&review_job=${j.job_id}" class="text-blue-600 hover:underline">Review &amp; Commit</a>`
                             : (j.status === 'failed' ? `<span class="text-red-600 text-xs" title="${(j.error_message||'').replace(/"/g,'&quot;')}">Error</span>` : '-')}
                     </td>
                 </tr>

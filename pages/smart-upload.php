@@ -955,6 +955,46 @@ function escapeHtml(s) {
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
   }[c]));
 }
+
+// ============================================================================
+// Resume-an-async-job entry point (2026-12-30 fix) — "Review & Commit" link
+// from processing-jobs.php (?traveler=...&review_job=<job_id>) landed here
+// with no handling at all: this page only ever created async-job cards from
+// its own in-tab upload flow (classifyOne() -> renderAsyncJobCard() ->
+// pollAsyncJob()). A job that finished in the background after the tab was
+// closed had no way back into the review/commit UI. This re-enters the same
+// pollAsyncJob()/renderCard() pipeline for a job_id passed in the URL,
+// whether it's still processing (shows the progress card, keeps polling) or
+// already completed (job-status.php returns the result on the very first
+// poll — pollAsyncJob() already handles that case the same way either way).
+async function resumeJobFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const jobId = params.get('review_job');
+  if (!jobId) return;
+
+  $reviewSection.classList.remove('hidden');
+  const idx = insertSkeleton({ name: 'Background job #' + jobId, size: 0 });
+
+  // Need total_pages/original_filename up front to render the progress-card
+  // shell renderAsyncJobCard() expects (.job-progress-fill etc.) —
+  // pollAsyncJob() assumes that shell already exists (it's normally built by
+  // renderAsyncJobCard() right after the job is created), so one status
+  // check first, then either the shell+poll loop or straight to the result.
+  try {
+    const res = await fetch(API_BASE + 'api/travelers/job-status.php?job_id=' + encodeURIComponent(jobId));
+    const data = await res.json();
+    if (!data.success) { renderError(idx, data.message || 'Job পাওয়া যায়নি'); return; }
+
+    const filename = data.original_filename || ('Background job #' + jobId);
+    if (data.status === 'pending' || data.status === 'processing') {
+      renderAsyncJobCard(idx, jobId, filename, data.total_pages);
+    }
+    pollAsyncJob(jobId, idx, filename, 'auto');
+  } catch (err) {
+    renderError(idx, 'Job status check failed: ' + err.message);
+  }
+}
+resumeJobFromUrl();
 </script>
 
 </body>
