@@ -472,14 +472,20 @@ require_once __DIR__ . '/../server/permissions.php';
                         <span class="sidebar-text transition-all duration-300">File Compressor</span>
                     </a>
                     <a href="index-smpost.php"
-                        class="flex items-center p-3 rounded-lg 
+                        class="flex items-center p-3 rounded-lg
                        <?= $currentPage == 'index-smpost.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
                         <i class="fa-brands fa-flickr mr-3"></i>
                         <span class="sidebar-text transition-all duration-300">Social Media Post</span>
                     </a>
+                    <a href="qr-generator.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'qr-generator.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fa-solid fa-qrcode mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">QR Code Generator</span>
+                    </a>
                 </div>
             </div>
-            
+
             <!-- Managements Accordion -->
             <div class="accordion-item mt-4" data-accordion="managements">
                 <button type="button" class="accordion-toggle flex items-center justify-between w-full p-3 text-left rounded-lg text-gray-300 hover:bg-slate-700 transition">
