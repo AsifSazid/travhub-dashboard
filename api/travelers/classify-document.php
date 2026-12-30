@@ -2,22 +2,38 @@
 /**
  * FILE PATH: api/travelers/classify-document.php
  *
- * (2026-12-27, Feature F4) This file is also `require`-d by
- * server/classify_worker.php (the CLI cron worker) to reuse
- * buildClassifyPrompt()/callGeminiMultiImage()/formatDateForDb()/etc without
- * duplicating them. The CLASSIFY_DOCUMENT_HTTP_ENTRY guard below makes sure
- * the HTTP-dispatch block (handleSplit()/handleClassify(), which read
- * $_POST/$_FILES and echo+exit) only runs for actual HTTP requests to this
- * file — not when the worker includes it for its function definitions.
+ * (2026-12-27, Feature F4; moved to api/cron/classify-worker-tick.php
+ * 2026-12-30) This file is also `require`-d by the cron tick
+ * (api/cron/classify-worker-tick.php, dual CLI/HTTP mode, same convention as
+ * api/cron/monthly_pl_snapshot.php) to reuse buildClassifyPrompt()/
+ * callGeminiMultiImage()/formatDateForDb()/etc without duplicating them. The
+ * CLASSIFY_DOCUMENT_HTTP_ENTRY guard below makes sure the HTTP-dispatch block
+ * (handleSplit()/handleClassify(), which read $_POST/$_FILES and echo+exit)
+ * only runs for an actual HTTP request to THIS file — not when the cron tick
+ * includes it for its function definitions (which it can now do under either
+ * SAPI, since the tick itself supports a token-protected HTTP mode).
  */
 
-define('CLASSIFY_DOCUMENT_INCLUDED', true);
+// (2026-12-30) This file is `require`-d both as a real HTTP endpoint AND by
+// the cron tick (api/cron/classify-worker-tick.php), which — since it moved
+// out of server/ to follow this project's CLI/HTTP-dual-mode cron convention
+// (see api/cron/monthly_pl_snapshot.php) — can itself be invoked over HTTP
+// (token-protected). So `php_sapi_name() !== 'cli'` is no longer a reliable
+// "am I a real HTTP request to THIS file" check: a token-triggered cron tick
+// also runs under the 'fpm'/'cgi' SAPI. classify-worker-tick.php instead
+// defines CLASSIFY_DOCUMENT_INCLUDED itself BEFORE requiring this file, so
+// that's the one flag we trust here, regardless of SAPI.
+if (!defined('CLASSIFY_DOCUMENT_INCLUDED')) {
+    define('CLASSIFY_DOCUMENT_INCLUDED', true);
+    define('CLASSIFY_DOCUMENT_HTTP_ENTRY', true); // real HTTP hit to this file itself
+}
 
 require_once '../../server/api_bootstrap.php';
 // (2026-12-22, Issue #5 fix) no login check existed on this endpoint before.
-// (2026-12-27, Feature F4) skip when classify_worker.php (CLI) requires this
-// file just to reuse its functions — there is no HTTP session in a cron job.
-if (php_sapi_name() !== 'cli') {
+// (2026-12-27, Feature F4 / 2026-12-30 fix) skip when the cron tick requires
+// this file just to reuse its functions — there is no HTTP session in a cron
+// job, whether that tick runs as CLI or as a token-protected HTTP hit.
+if (defined('CLASSIFY_DOCUMENT_HTTP_ENTRY')) {
     requireApiLogin();
 }
 require_once '../../server/db_connection.php';
@@ -72,9 +88,10 @@ function loadValidDocTypes(PDO $pdo): array {
 
 $VALID_DOC_TYPES = loadValidDocTypes($pdo);
 
-// Only dispatch as an HTTP endpoint when actually invoked over HTTP (i.e. not
-// when classify_worker.php `require`s this file to reuse its functions).
-if (php_sapi_name() !== 'cli') {
+// Only dispatch as an HTTP endpoint when actually invoked over HTTP as THIS
+// file (i.e. not when classify-worker-tick.php `require`s this file to reuse
+// its functions — see the CLASSIFY_DOCUMENT_HTTP_ENTRY note above).
+if (defined('CLASSIFY_DOCUMENT_HTTP_ENTRY')) {
     if (!$GEMINI_API_KEY) jsonError('Gemini API key not configured');
 
     $action = $_POST['action'] ?? $_GET['action'] ?? 'classify';

@@ -6,7 +6,8 @@
  *
  * Standalone page (not inside Smart Upload / show-travelers.php), so it
  * survives browser/PC shutdown: all state lives in the classify_jobs DB
- * table and the cron worker (server/classify_worker.php) keeps advancing
+ * table and the cron worker (api/cron/classify-worker-tick.php, moved out of
+ * server/ on 2026-12-30 to follow this project's cron convention) keeps advancing
  * jobs regardless of whether anyone is looking at this page.
  *
  * Default view: the logged-in employee's own jobs in full detail, plus a

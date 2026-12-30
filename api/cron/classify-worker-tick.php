@@ -1,11 +1,18 @@
 <?php
 /**
- * FILE PATH: server/classify_worker.php
+ * FILE PATH: api/cron/classify-worker-tick.php
  *
- * Feature F4 (2026-12-27) — CLI cron worker for async PDF classification.
+ * Feature F4 (2026-12-27) — async PDF classification cron tick.
  *
- * Run via crontab every minute:
- *   * * * * * php /var/www/projects/tmss/server/classify_worker.php >> /var/log/tmss/classify_worker.log 2>&1
+ * Moved here from server/classify_worker.php (2026-12-30) to match this
+ * project's established cron convention (see api/cron/monthly_pl_snapshot.php):
+ * one file, dual CLI/HTTP mode via CLI_MODE, HTTP calls gated by a token.
+ *
+ * Crontab entry (add via: crontab -e):
+ *   * * * * * php /path/to/tmss/api/cron/classify-worker-tick.php >> /path/to/tmss/logs/classify_worker.log 2>&1
+ *
+ * HTTP trigger (token-protected, same convention as monthly_pl_snapshot.php):
+ *   GET /api/cron/classify-worker-tick.php?token=trhb_cron_2026
  *
  * Each tick:
  *   1. assignFreeSlots() — N-slot FIFO: give the oldest pending job(s) any
@@ -29,40 +36,74 @@
  * user reviews and commits them.
  */
 
-require_once __DIR__ . '/db_connection.php';
-require_once __DIR__ . '/classify_job_queue.php';
+define('CLI_MODE', php_sapi_name() === 'cli');
+
+if (!CLI_MODE) {
+    header('Content-Type: application/json; charset=utf-8');
+    $token = $_GET['token'] ?? $_SERVER['HTTP_X_CRON_TOKEN'] ?? '';
+    if ($token !== 'trhb_cron_2026') {
+        http_response_code(403);
+        exit(json_encode(['error' => 'Forbidden']));
+    }
+}
+
+require_once __DIR__ . '/../../server/db_connection.php';
+require_once __DIR__ . '/../../server/classify_job_queue.php';
 
 // Reuse buildClassifyPrompt() / callGeminiMultiImage() / formatDateForDb() /
 // sanitizeDocType() / sanitizeStem() from classify-document.php without
-// duplicating them — the file no-ops its HTTP dispatch block when run under
-// CLI SAPI (see CLASSIFY_DOCUMENT_INCLUDED guard in that file).
-chdir(__DIR__ . '/../api/travelers'); // so classify-document.php's relative requires (../../server/...) resolve
-require_once __DIR__ . '/../api/travelers/classify-document.php';
+// duplicating them. Defining CLASSIFY_DOCUMENT_INCLUDED (and NOT
+// CLASSIFY_DOCUMENT_HTTP_ENTRY) BEFORE the require tells that file this is a
+// function-reuse include, not a real HTTP hit to it — this is the one signal
+// that file trusts, since this tick script itself can run under either CLI
+// or (token-protected) HTTP SAPI, so SAPI alone can't distinguish the two
+// anymore (see the note in classify-document.php for the full story).
+define('CLASSIFY_DOCUMENT_INCLUDED', true);
+chdir(__DIR__ . '/../travelers'); // so classify-document.php's relative requires (../../server/...) resolve
+require_once __DIR__ . '/../travelers/classify-document.php';
 
 date_default_timezone_set('Asia/Dhaka');
 
-$GEMINI_API_KEY = trim(@file_get_contents(__DIR__ . '/../gemini-apikey.txt'));
-$GEMINI_MODEL   = trim(@file_get_contents(__DIR__ . '/../gemini-model.txt')) ?: 'gemini-2.5-flash';
+$GEMINI_API_KEY = trim(@file_get_contents(__DIR__ . '/../../gemini-apikey.txt'));
+$GEMINI_MODEL   = trim(@file_get_contents(__DIR__ . '/../../gemini-model.txt')) ?: 'gemini-2.5-flash';
 
 if (!$GEMINI_API_KEY) {
-    fwrite(STDERR, "[classify_worker] Gemini API key not configured — aborting tick\n");
+    clog('[classify_worker] Gemini API key not configured — aborting tick');
+    if (!CLI_MODE) echo json_encode(['status' => 'error', 'message' => 'Gemini API key not configured']);
     exit(1);
 }
 
-echo '[classify_worker] tick start ' . date('Y-m-d H:i:s') . "\n";
+clog('[classify_worker] tick start ' . date('Y-m-d H:i:s'));
 
 // Step 1 — N-slot FIFO assignment (race-safe, row-locked)
 assignFreeSlots($pdo);
 
 // Step 2 — advance every active job by one window
 $activeJobs = getActiveProcessingJobs($pdo);
-echo '[classify_worker] ' . count($activeJobs) . " active job(s) this tick\n";
+clog('[classify_worker] ' . count($activeJobs) . ' active job(s) this tick');
 
 foreach ($activeJobs as $job) {
     processOneWindow($pdo, $job, $GEMINI_API_KEY, $GEMINI_MODEL, $VALID_DOC_TYPES);
 }
 
-echo '[classify_worker] tick end ' . date('Y-m-d H:i:s') . "\n";
+clog('[classify_worker] tick end ' . date('Y-m-d H:i:s'));
+
+if (!CLI_MODE) {
+    echo json_encode(['status' => 'success', 'active_jobs' => count($activeJobs)]);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// clog — same convention as monthly_pl_snapshot.php: echo under CLI, always
+// append to logs/classify_worker.log (project-relative, no hardcoded /var/log).
+// ════════════════════════════════════════════════════════════════════════════
+function clog(string $msg): void
+{
+    $line = '[' . date('Y-m-d H:i:s') . '] ' . $msg . PHP_EOL;
+    if (CLI_MODE) echo $line;
+    $logDir = __DIR__ . '/../../logs';
+    if (!is_dir($logDir)) @mkdir($logDir, 0755, true);
+    @file_put_contents("{$logDir}/classify_worker.log", $line, FILE_APPEND);
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // processOneWindow — advance a single job by exactly one sliding window.
@@ -80,7 +121,7 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     $windowIndex = $currentWindow; // 0-based: next window to process
     if ($windowIndex >= count($windows)) {
         // Defensive: shouldn't happen, but avoid infinite loop / out-of-range read
-        error_log("[classify_worker] job {$jobId}: current_window ({$currentWindow}) >= total_windows (" . count($windows) . "), marking failed");
+        clog("[classify_worker] job {$jobId}: current_window ({$currentWindow}) >= total_windows (" . count($windows) . "), marking failed");
         freeSlot($pdo, $jobId, 'failed', null, 'Internal error: window index out of range');
         return;
     }
@@ -101,7 +142,7 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     for ($p = $startPage; $p <= $endPage; $p++) {
         $path = $batchDir . 'page_' . $p . '.png';
         if (!file_exists($path)) {
-            error_log("[classify_worker] job {$jobId}: missing page file {$path}");
+            clog("[classify_worker] job {$jobId}: missing page file {$path}");
             freeSlot($pdo, $jobId, 'failed', null, "Page {$p} file missing — may have been cleaned up before processing finished");
             return;
         }
@@ -119,7 +160,7 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     $result = callGeminiMultiImage($apiKey, $model, $pageB64s, $prompt);
 
     if (!$result['success']) {
-        error_log("[classify_worker] job {$jobId} window {$windowIndex} failed: " . $result['error']);
+        clog("[classify_worker] job {$jobId} window {$windowIndex} failed: " . $result['error']);
         freeSlot($pdo, $jobId, 'failed', null, 'Gemini call failed on window ' . ($windowIndex + 1) . '/' . count($windows) . ': ' . $result['error']);
         return;
     }
@@ -155,7 +196,7 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
             WHERE job_id = ?
         ");
         $upd->execute([$endPage, json_encode($priorWindowResults, JSON_UNESCAPED_UNICODE), $jobId]);
-        echo "[classify_worker] job {$jobId}: window {$windowIndex} done ({$startPage}-{$endPage}), " . (count($windows) - $windowIndex - 1) . " window(s) left\n";
+        clog("[classify_worker] job {$jobId}: window {$windowIndex} done ({$startPage}-{$endPage}), " . (count($windows) - $windowIndex - 1) . " window(s) left");
         return;
     }
 
@@ -221,12 +262,12 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
             json_encode($finalResult, JSON_UNESCAPED_UNICODE), $expiresAt,
         ]);
     } else {
-        error_log("[classify_worker] job {$jobId}: original.pdf missing at {$originalPdfPath}, cannot create commit token");
+        clog("[classify_worker] job {$jobId}: original.pdf missing at {$originalPdfPath}, cannot create commit token");
     }
 
     $finalResult['token'] = $commitToken; // surfaced to job-status.php / smart-upload.php
     freeSlot($pdo, $jobId, 'completed', json_encode($finalResult, JSON_UNESCAPED_UNICODE), null);
-    echo "[classify_worker] job {$jobId}: COMPLETED ({$totalPages} pages, " . count($windows) . " windows)\n";
+    clog("[classify_worker] job {$jobId}: COMPLETED ({$totalPages} pages, " . count($windows) . " windows)");
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -293,6 +334,6 @@ PROMPT;
         if ($text !== '') return $text;
     }
 
-    error_log('[classify_worker] generateFinalWindowSummary failed, falling back to generic summary');
+    clog('[classify_worker] generateFinalWindowSummary failed, falling back to generic summary');
     return "A {$docType} document for {$travelerName}, processed across multiple pages.";
 }
