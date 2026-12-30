@@ -201,12 +201,22 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     $runningMerge = mergeDocData($runningMerge, $docData);
 
     $priorWindowResults[] = [
-        'window_index' => $windowIndex,
-        'start_page'   => $startPage,
-        'end_page'     => $endPage,
-        'doc_type'     => $data['doc_type'] ?? 'other',
-        'doc_data'     => $docData,
-        'pages'        => $windowPages, // (2026-12-30 fix) keyed by page_no
+        'window_index'            => $windowIndex,
+        'start_page'               => $startPage,
+        'end_page'                 => $endPage,
+        'doc_type'                 => $data['doc_type'] ?? 'other',
+        'doc_data'                 => $docData,
+        'pages'                    => $windowPages, // (2026-12-30 fix) keyed by page_no
+        // (2026-12-30 fix) Gemini's per-window response already includes
+        // issue_date/expiry_date/suggested_filename_stem (same schema as the
+        // sync path), but the worker was discarding them and always writing
+        // '' into $finalResult — the "falls back to traveler-name-based stem
+        // in commit-documents.php" comment there was aspirational, no such
+        // fallback actually exists in commit-documents.php. Carry these
+        // forward per window so the last/best non-empty value can be used.
+        'issue_date'               => formatDateForDb($data['issue_date'] ?? ''),
+        'expiry_date'              => formatDateForDb($data['expiry_date'] ?? ''),
+        'suggested_filename_stem'  => trim((string)($data['suggested_filename_stem'] ?? '')),
     ];
 
     $isLastWindow = ($windowIndex + 1) >= count($windows);
@@ -248,12 +258,31 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
         $perPagePages[] = $collectedPages[$p] ?? ['page_no' => $p, 'page_type' => 'unknown', 'country' => null];
     }
 
+    // (2026-12-30 fix) pick the last non-empty value across all windows for
+    // each of these — a multi-window bank statement, for instance, usually
+    // only shows its issue/statement date on one particular page/window, not
+    // every window, so "last non-empty wins" (closer to the final/most
+    // complete window) is a reasonable choice over "first window only".
+    $issueDate    = '';
+    $expiryDate   = '';
+    $filenameStem = '';
+    foreach ($priorWindowResults as $w) {
+        if (!empty($w['issue_date']))              $issueDate    = $w['issue_date'];
+        if (!empty($w['expiry_date']))              $expiryDate   = $w['expiry_date'];
+        if (!empty($w['suggested_filename_stem']))  $filenameStem = $w['suggested_filename_stem'];
+    }
+    if ($filenameStem === '') {
+        // Same fallback shape handleClassify() uses in the sync path
+        // (classify-document.php line ~315): traveler-name + doc-type.
+        $filenameStem = sanitizeStem($traveler['name'] . '_' . $finalDocType);
+    }
+
     $finalResult = [
         'doc_type'           => $finalDocType,
         'doc_number'         => $runningMerge['doc_number'] ?? ($runningMerge['passport_number'] ?? ''),
-        'suggested_filename_stem' => '', // falls back to traveler-name-based stem in commit-documents.php
-        'issue_date'         => '',
-        'expiry_date'        => '',
+        'suggested_filename_stem' => sanitizeStem($filenameStem),
+        'issue_date'         => $issueDate,
+        'expiry_date'        => $expiryDate,
         'doc_data'           => $runningMerge,
         'summary'            => $finalSummary,
         'confidence'         => 0.7,

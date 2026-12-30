@@ -927,7 +927,16 @@ $commitBtn.addEventListener('click', async () => {
 });
 
 $cancelBtn.addEventListener('click', () => {
-  if (confirm('Discard all pending uploads?')) location.reload();
+  if (!confirm('Discard all pending uploads?')) return;
+  // (2026-12-30 fix) a plain location.reload() kept the current URL — if this
+  // page was opened via processing-jobs.php's "Review & Commit" link
+  // (?traveler=...&review_job=<id>), reloading re-ran resumeJobFromUrl() and
+  // brought the SAME job straight back into the review card, so "Cancel All"
+  // looked like it did nothing. Strip review_job before reloading so the page
+  // comes back to its normal, empty Smart Upload state.
+  const url = new URL(location.href);
+  url.searchParams.delete('review_job');
+  location.href = url.toString();
 });
 
 // ============================================================================
