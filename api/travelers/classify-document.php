@@ -541,7 +541,7 @@ function parseGeminiJson(string $text): ?array
 // fields (numbers, dates, names) don't get lossy-summarized away across
 // window boundaries. Null for the normal single-page sync path.
 // ════════════════════════════════════════════════════════════════════════════
-function buildClassifyPrompt(array $traveler, string $passportStatusHint, ?array $carryForwardDocData): string
+function buildClassifyPrompt(array $traveler, string $passportStatusHint, ?array $carryForwardDocData, ?array $windowPageNumbers = null): string
 {
     global $VALID_DOC_TYPES;
 
@@ -564,8 +564,37 @@ The pages below CONTINUE this same document (one page is a repeated overlap page
 CARRY;
     }
 
+    // (2026-12-30 fix) Multi-page-per-call (async window) path: ask for a
+    // per-page "pages" array instead of one top-level page_type/country, since
+    // a window can contain several distinct PDF pages that may differ (e.g. a
+    // bio page followed by a visa stamp page). Without this, every page in a
+    // window was indistinguishable to the worker and got hardcoded "unknown".
+    $pagesSchemaBlock = '';
+    if ($windowPageNumbers !== null && count($windowPageNumbers) > 0) {
+        $pageList = implode(', ', $windowPageNumbers);
+        $pageCountInWindow = count($windowPageNumbers);
+        $pagesSchemaBlock = <<<PAGES
+
+This call includes {$pageCountInWindow} separate PDF page(s), attached in this exact order,
+corresponding to actual PDF page numbers: {$pageList}. For EACH attached page, in the SAME order, classify that
+single page individually (a window can span a page-type change, e.g. a passport bio page followed by a visa
+stamp page — do not assume every page in this call is the same type).
+PAGES;
+        $pageOutputKey = <<<SCHEMA
+  "pages": [
+    {"page_no": <the actual PDF page number from the list above, in order>, "page_type": "<bio_page|visa_page|visa_stamp|entry_stamp|exit_stamp|nid_front|nid_back|other>", "country": "<country name or null>"}
+    /* one object per attached page above, same order */
+  ],
+SCHEMA;
+    } else {
+        $pageOutputKey = <<<SCHEMA
+  "page_type": "<bio_page|visa_page|visa_stamp|entry_stamp|exit_stamp|nid_front|nid_back|other>",
+  "country": "<country name or null>",
+SCHEMA;
+    }
+
     return <<<PROMPT
-Analyze this document for traveler: {$name}. {$hint}{$carryForwardBlock}
+Analyze this document for traveler: {$name}. {$hint}{$carryForwardBlock}{$pagesSchemaBlock}
 
 Document type guidance:
 - "passport" — travel passport (bio page, photo page)
@@ -612,8 +641,7 @@ Return ONLY a JSON object:
   "confidence": <0.0 to 1.0>,
   "needs_review": <true|false>,
   "summary": "<2-4 sentence narrative that explicitly includes every concrete identifying/contact detail visible on the document — phone, email, designation, employer, document number, address, etc. — not just the document type>",
-  "page_type": "<bio_page|visa_page|visa_stamp|entry_stamp|exit_stamp|nid_front|nid_back|other>",
-  "country": "<country name or null>",
+{$pageOutputKey}
   "doc_data": { "<all structured fields>" }
 }
 Dates in DD-MM-YYYY. Return ONLY JSON.

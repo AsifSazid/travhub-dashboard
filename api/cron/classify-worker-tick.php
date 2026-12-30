@@ -156,7 +156,12 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
         $carryForward = end($priorWindowResults)['doc_data'] ?? null;
     }
 
-    $prompt = buildClassifyPrompt($traveler, $job['passport_status'] ?: 'auto', $carryForward);
+    // (2026-12-30 fix) pass the actual PDF page numbers in this window so the
+    // prompt can ask for a per-page "pages" breakdown instead of one top-level
+    // page_type for the whole window (previously there was no way to tell
+    // Gemini this call covers multiple distinct pages at all).
+    $windowPageNumbers = range($startPage, $endPage);
+    $prompt = buildClassifyPrompt($traveler, $job['passport_status'] ?: 'auto', $carryForward, $windowPageNumbers);
     $result = callGeminiMultiImage($apiKey, $model, $pageB64s, $prompt);
 
     if (!$result['success']) {
@@ -167,6 +172,24 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
 
     $data = $result['data'];
     $docData = is_array($data['doc_data'] ?? null) ? $data['doc_data'] : [];
+
+    // (2026-12-30 fix) Gemini now returns a per-page "pages" array for this
+    // window (when the prompt asked for one) — collect it so the final
+    // merged result can build real per-page page_type/country instead of
+    // hardcoding every page as "unknown".
+    $windowPages = [];
+    if (is_array($data['pages'] ?? null)) {
+        foreach ($data['pages'] as $pg) {
+            $pn = (int)($pg['page_no'] ?? 0);
+            if ($pn > 0) {
+                $windowPages[$pn] = [
+                    'page_no'   => $pn,
+                    'page_type' => $pg['page_type'] ?? 'unknown',
+                    'country'   => $pg['country'] ?? null,
+                ];
+            }
+        }
+    }
 
     // Merge this window's doc_data on top of the running merge (not just the
     // single previous window) so a field dropped in one window but present
@@ -183,6 +206,7 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
         'end_page'     => $endPage,
         'doc_type'     => $data['doc_type'] ?? 'other',
         'doc_data'     => $docData,
+        'pages'        => $windowPages, // (2026-12-30 fix) keyed by page_no
     ];
 
     $isLastWindow = ($windowIndex + 1) >= count($windows);
@@ -205,14 +229,23 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     $finalSummary = generateFinalWindowSummary($apiKey, $model, $traveler['name'], $finalDocType, $runningMerge);
 
     // Per-page entries (commit-documents.php's storeFilesToNas() expects one
-    // entry per actual PDF page, indexed 0-based by page_no-1) — page_type/
-    // country aren't window-specific, so every page in the doc gets the same
-    // page_type/country as a best-effort (good enough for non-passport docs;
-    // passport/visa page-type distinction across windows is a known
-    // simplification, acceptable per the approved design).
+    // entry per actual PDF page, indexed 0-based by page_no-1).
+    // (2026-12-30 fix) buildClassifyPrompt() now asks Gemini for a real
+    // per-page "pages" breakdown on every window call (see $windowPageNumbers
+    // above), and each window's answer was collected into
+    // $priorWindowResults[*]['pages'] keyed by page_no. Build the real,
+    // classified-per-page array from that here, instead of hardcoding every
+    // page as "unknown" — "unknown" is now only a fallback for a page Gemini
+    // genuinely didn't return a breakdown for (e.g. an older/failed window).
+    $collectedPages = [];
+    foreach ($priorWindowResults as $w) {
+        foreach (($w['pages'] ?? []) as $pn => $pg) {
+            $collectedPages[$pn] = $pg;
+        }
+    }
     $perPagePages = [];
     for ($p = 1; $p <= $totalPages; $p++) {
-        $perPagePages[] = ['page_no' => $p, 'page_type' => 'unknown', 'country' => null];
+        $perPagePages[] = $collectedPages[$p] ?? ['page_no' => $p, 'page_type' => 'unknown', 'country' => null];
     }
 
     $finalResult = [
@@ -229,6 +262,14 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
         'pages'              => $perPagePages,
         'total_pages'        => $totalPages,
         'windows_processed'  => count($priorWindowResults),
+        // (2026-12-30 fix) renderCard() (pages/smart-upload.php, shared by both
+        // the sync per-page path and this async-completed path) reads
+        // `data.original_filename` and `data.page_count` — this $finalResult
+        // never had them (only `total_pages`, and `original_filename` was only
+        // ever put at job-status.php's top level, never copied in here), so the
+        // review card showed "undefined" for the filename and page count.
+        'original_filename'  => $job['original_filename'],
+        'page_count'         => $totalPages,
     ];
 
     $upd = $pdo->prepare("
