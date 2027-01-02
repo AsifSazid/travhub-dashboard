@@ -7,6 +7,8 @@ if (empty($ip_port)) {
 
 $storeAllVendorApi = $ip_port . "api/vendors/all-vendors.php";
 $toggleVendorClientApi = $ip_port . "api/vendors/client-store.php";
+$vendorTypesApi = $ip_port . "api/vendors/vendor-types.php";
+$isSuperAdmin = (string)($_SESSION['role'] ?? '') === '0';
 
 ?>
 
@@ -110,6 +112,11 @@ $toggleVendorClientApi = $ip_port . "api/vendors/client-store.php";
                         <div class="flex-1 min-w-0">
                             <h2 class="text-2xl font-semibold text-gray-800 mb-4">Vendor Lists</h2>
                         </div>
+                        <?php if ($isSuperAdmin): ?>
+                        <button id="manageVendorTypesBtn" class="hidden md:flex w-48 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-md rounded-lg shadow-md hover:shadow-lg transition-all duration-300 items-center justify-center">
+                            <i class="fas fa-tags mr-3"></i>Vendor Types
+                        </button>
+                        <?php endif; ?>
                         <a href="create-vendor.php" class="hidden md:flex w-48 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 text-md rounded-lg shadow-md hover:shadow-lg transition-all duration-300 items-center justify-center">
                             <i class="fas fa-plus-circle mr-3"></i>Add New Vendor
                         </a>
@@ -146,6 +153,27 @@ $toggleVendorClientApi = $ip_port . "api/vendors/client-store.php";
         </div>
     </main>
 
+    <?php if ($isSuperAdmin): ?>
+    <!-- Manage Vendor Types modal (F3 follow-up, 2027-01-02, super-admin only) -->
+    <div id="vendorTypesModal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+            <div class="p-5 border-b flex justify-between items-center">
+                <h2 class="font-bold text-gray-800">Vendor Types</h2>
+                <button id="closeVendorTypesBtn" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+            </div>
+            <div class="p-5 space-y-3">
+                <div id="vendorTypesList" class="space-y-2"></div>
+                <div class="pt-3 border-t space-y-3">
+                    <h3 class="text-sm font-bold text-gray-700">Add Vendor Type</h3>
+                    <div id="vendorTypeError" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-3"></div>
+                    <input type="text" id="newVendorTypeName" placeholder="e.g. Company Agent" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+                    <button id="addVendorTypeBtn" class="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold">Add</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- Floating Quick Access Tab -->
     <?php include '../elements/floating-menus.php'; ?>
 
@@ -154,6 +182,67 @@ $toggleVendorClientApi = $ip_port . "api/vendors/client-store.php";
     <script>
         const API_URL_FOR_ALL_VENDORS = "<?php echo $storeAllVendorApi; ?>";
         const API_URL_FOR_TOGGLE_CLIENT = "<?php echo $toggleVendorClientApi; ?>";
+        const API_URL_FOR_VENDOR_TYPES = "<?php echo $vendorTypesApi; ?>";
+
+        <?php if ($isSuperAdmin): ?>
+        // ── MANAGE VENDOR TYPES (super-admin only) ──────────────
+        document.getElementById('manageVendorTypesBtn')?.addEventListener('click', () => {
+            document.getElementById('vendorTypesModal').classList.remove('hidden');
+            loadVendorTypesManageList();
+        });
+        document.getElementById('closeVendorTypesBtn')?.addEventListener('click', () => {
+            document.getElementById('vendorTypesModal').classList.add('hidden');
+        });
+
+        function escapeHtmlForVendorTypes(str) {
+            return String(str ?? '').replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[ch]));
+        }
+
+        async function loadVendorTypesManageList() {
+            const res = await fetch(`${API_URL_FOR_VENDOR_TYPES}?action=list&active_only=0`);
+            const json = await res.json();
+            const list = document.getElementById('vendorTypesList');
+            if (json.status !== 'success' || !json.data.length) {
+                list.innerHTML = '<p class="text-sm text-gray-400 text-center py-4">No vendor types yet.</p>';
+                return;
+            }
+            list.innerHTML = json.data.map(t => `
+                <div class="bg-gray-50 rounded-lg p-3 flex justify-between items-center">
+                    <span class="font-semibold text-sm text-gray-800">${escapeHtmlForVendorTypes(t.name)}</span>
+                    <label class="flex items-center gap-2 text-xs text-gray-500">
+                        <input type="checkbox" data-sys-id="${escapeHtmlForVendorTypes(t.sys_id)}" class="vendorTypeActiveToggle" ${Number(t.status) === 1 ? 'checked' : ''}>
+                        Active
+                    </label>
+                </div>`).join('');
+            document.querySelectorAll('.vendorTypeActiveToggle').forEach(cb => {
+                cb.addEventListener('change', async () => {
+                    await fetch(`${API_URL_FOR_VENDOR_TYPES}?action=update`, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ sys_id: cb.dataset.sysId, status: cb.checked ? 1 : 0 })
+                    });
+                });
+            });
+        }
+
+        document.getElementById('addVendorTypeBtn')?.addEventListener('click', async () => {
+            const input = document.getElementById('newVendorTypeName');
+            const errBox = document.getElementById('vendorTypeError');
+            errBox.classList.add('hidden');
+            const name = input.value.trim();
+            if (!name) { errBox.textContent = 'Enter a name first.'; errBox.classList.remove('hidden'); return; }
+
+            const res = await fetch(`${API_URL_FOR_VENDOR_TYPES}?action=create`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name })
+            });
+            const json = await res.json();
+            if (json.status !== 'success') { errBox.textContent = json.message; errBox.classList.remove('hidden'); return; }
+            input.value = '';
+            loadVendorTypesManageList();
+        });
+        <?php endif; ?>
 
         const tableBody = document.getElementById('vendorTableBody');
         let vendorsData = [];

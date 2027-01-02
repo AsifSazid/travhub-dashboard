@@ -6,6 +6,7 @@ if (empty($ip_port)) {
 }
 
 $storeVendorApi = $ip_port . "api/vendors/store.php";
+$vendorTypesApi = $ip_port . "api/vendors/vendor-types.php";
 
 ?>
 
@@ -89,12 +90,32 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
                                 </label>
                             </div>
                         </div> -->
+                        <!-- Vendor Type (F3 follow-up, 2027-01-02) -->
+                        <div class="w-1/2">
+                            <h3 class="text-lg font-semibold text-gray-800 border-b pb-2 mb-2">Vendor Type</h3>
+                            <label for="vendorTypeSelect" class="block text-sm font-medium text-gray-700 mb-2">
+                                Type <span class="text-red-500">*</span>
+                            </label>
+                            <select id="vendorTypeSelect" name="vendor_type_sys_id" required
+                                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="">Loading vendor types...</option>
+                            </select>
+                            <div id="purchasingCategoryWrap" class="hidden mt-3">
+                                <label for="purchasingCategory" class="block text-sm font-medium text-gray-700 mb-2">
+                                    Category (e.g. Electronics, Office Supplies)
+                                </label>
+                                <input type="text" id="purchasingCategory" name="purchasing_category"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    placeholder="Electronics">
+                            </div>
+                        </div>
+
                         <!-- Reference -->
                         <div class="w-1/2">
                             <h3 class="text-lg font-semibold text-gray-800 border-b pb-2 mb-2">Reference</h3>
                             <?php include('./form-selects/employees.php'); ?>
                         </div>
-                        
+
                         <?php include('./form-elements/basic-form-for-ctv.php'); ?>
 
                         <!-- Form Actions -->
@@ -118,6 +139,37 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
 
     <script>
         const API_URL_FOR_VENDOR_STORE = "<?php echo $storeVendorApi; ?>";
+        const API_URL_FOR_VENDOR_TYPES = "<?php echo $vendorTypesApi; ?>";
+
+        // Load vendor types into the dropdown (F3 follow-up, 2027-01-02).
+        (async function loadVendorTypes() {
+            const select = document.getElementById('vendorTypeSelect');
+            try {
+                const res = await fetch(`${API_URL_FOR_VENDOR_TYPES}?action=list`);
+                const json = await res.json();
+                if (json.status !== 'success' || !json.data.length) {
+                    select.innerHTML = '<option value="">No vendor types found</option>';
+                    return;
+                }
+                select.innerHTML = '<option value="">Select a type...</option>' +
+                    json.data.map(t => `<option value="${t.sys_id}" data-name="${t.name}">${t.name}</option>`).join('');
+            } catch (err) {
+                select.innerHTML = '<option value="">Failed to load vendor types</option>';
+            }
+        })();
+
+        // Show the purchasing-category field only for a general-purchasing-like type.
+        document.getElementById('vendorTypeSelect').addEventListener('change', function() {
+            const selectedOption = this.options[this.selectedIndex];
+            const typeName = (selectedOption?.dataset?.name || '').toLowerCase();
+            const wrap = document.getElementById('purchasingCategoryWrap');
+            if (typeName.includes('general purchasing')) {
+                wrap.classList.remove('hidden');
+            } else {
+                wrap.classList.add('hidden');
+                document.getElementById('purchasingCategory').value = '';
+            }
+        });
 
         // Secondary Phone Management
         function addSecondaryPhone() {
@@ -208,7 +260,8 @@ $storeVendorApi = $ip_port . "api/vendors/store.php";
             // Collect form data
             const formData = new FormData(this);
             const data = {
-                type: formData.get('type'),
+                vendor_type_sys_id: formData.get('vendor_type_sys_id'),
+                purchasing_category: formData.get('purchasing_category'),
                 name: formData.get('full_name'),
                 position: formData.get('position'),
                 company: formData.get('company'),

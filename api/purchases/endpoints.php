@@ -10,12 +10,14 @@
  * invoice -- recording a purchase is a continuation of the approval
  * workflow, not a separate permission to grant.
  *
- * GET  ?action=vendors                    -> list vendors (optionally ?category=general_purchasing)
+ * GET  ?action=vendors                    -> list vendors (optionally ?vendor_type_sys_id=..),
+ *                                             joined against vendor_types for the type label.
+ *                                             Vendor creation itself happens on the real vendor
+ *                                             module (pages/create-vendor.php), not here.
  * GET  ?action=purchasable_requisitions    -> approved requisitions with no purchase record yet,
  *                                             that the current session may act on
  * GET  ?action=list                       -> all purchase records (with vendor + requisition info)
  * GET  ?action=invoices&purchase_sys_id=.. -> invoice files for one purchase
- * POST action=vendor_create                -> create a new general-purchasing vendor
  * POST action=record                       -> record a purchase against an approved requisition
  * POST action=invoice_upload (multipart)   -> upload an invoice file against a purchase
  */
@@ -73,59 +75,28 @@ function canActOnRequisitionPurchase(PDO $pdo, array $requisition): bool
 try {
     switch ($action) {
 
-        // ── VENDORS ─────────────────────────────────────────────
+        // ── VENDORS (F3 follow-up, 2027-01-02: reads from the REAL vendor
+        //    module -- see pages/create-vendor.php / api/vendors/store.php
+        //    -- not a separate vendor list scoped to this page. Vendor
+        //    creation itself happens there, not here; this endpoint no
+        //    longer has a vendor_create action.) ──────────────────────
         case 'vendors':
-            $category = trim($_GET['category'] ?? '');
-            if ($category) {
-                $stmt = $pdo->prepare("
-                    SELECT sys_id, name, type, purchasing_category, status
-                    FROM vendors WHERE type = ? ORDER BY name ASC
-                ");
-                $stmt->execute([$category]);
+            $vendorTypeSysId = trim($_GET['vendor_type_sys_id'] ?? '');
+            $sql = "
+                SELECT v.sys_id, v.name, v.type, v.vendor_type_sys_id, vt.name AS vendor_type_name,
+                       v.purchasing_category, v.status
+                FROM vendors v
+                LEFT JOIN vendor_types vt ON vt.sys_id = v.vendor_type_sys_id
+            ";
+            if ($vendorTypeSysId) {
+                $sql .= " WHERE v.vendor_type_sys_id = ?";
+                $stmt = $pdo->prepare($sql . " ORDER BY v.name ASC");
+                $stmt->execute([$vendorTypeSysId]);
             } else {
-                $stmt = $pdo->query("
-                    SELECT sys_id, name, type, purchasing_category, status
-                    FROM vendors ORDER BY name ASC
-                ");
+                $stmt = $pdo->query($sql . " ORDER BY v.name ASC");
             }
             ob_clean();
             echo json_encode(['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
-            break;
-
-        // ── CREATE A GENERAL-PURCHASING VENDOR ──────────────────
-        case 'vendor_create':
-            $name = trim($body['name'] ?? '');
-            $purchasingCategory = trim($body['purchasing_category'] ?? '');
-            $phone = trim($body['phone'] ?? '');
-            $email = trim($body['email'] ?? '');
-            $address = trim($body['address'] ?? '');
-            if (!$name) throw new Exception('Vendor name is required');
-
-            // NOTE: vendors predate server/sys_id_generator_v2.php and are
-            // not in its registry (confirmed: existing vendor sys_ids like
-            // THR-VR-26-00K001 were generated some other, older way). Avoid
-            // inventing a new vendor-id scheme here -- follow that existing
-            // legacy convention instead of the v2 generator for this table.
-            $legacySysId = 'THR-VR-' . date('y') . '-' . strtoupper(substr(uniqid(), -6));
-            $uuid = sprintf(
-                '%08x-%04x-%04x-%04x-%012x',
-                mt_rand(0, 0xffffffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff),
-                mt_rand(0, 0xffff), mt_rand(0, 0xffffffffffff)
-            );
-            $meta = buildMetaData(null, $_SESSION['user_name'] ?? 'employee');
-
-            $pdo->prepare("
-                INSERT INTO vendors (uuid, sys_id, type, purchasing_category, name, email, phone, address, status, meta_data)
-                VALUES (?, ?, 'general_purchasing', ?, ?, ?, ?, ?, 'active', ?)
-            ")->execute([
-                $uuid, $legacySysId, $purchasingCategory ?: null, $name,
-                $email ? json_encode(['primary' => $email]) : null,
-                $phone ? json_encode(['primary_no' => $phone]) : null,
-                $address ?: null, $meta,
-            ]);
-
-            ob_clean();
-            echo json_encode(['status' => 'success', 'message' => 'Vendor created', 'sys_id' => $legacySysId]);
             break;
 
         // ── APPROVED REQUISITIONS AWAITING A PURCHASE RECORD ────

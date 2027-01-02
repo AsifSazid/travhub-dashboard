@@ -10,24 +10,52 @@
 -- succeeded once.
 
 -- =====================================================================
--- vendors.type is currently a loose free-text column (only ever seeded
--- with "local agent" in existing data, no enforced vocabulary). Rather
--- than add a whole new lookup table, this reuses that same column with
--- a new recognized value: 'general_purchasing'. Vendor records already
--- carry name/email/phone/address/banking-info fields generic enough to
--- describe an electronics shop (Ryans, Star Tech, etc) with no schema
--- change needed to `vendors` itself.
---
--- The one addition `vendors` needs: a short free-text note of what kind
--- of general-purchasing vendor this is (e.g. "Electronics", "Office
--- Supplies", "Furniture") -- NOT a strict category enum, just a label
--- to help filter the vendor picker when buying something for a
--- requisition. NULL for vendors that are not general-purchasing vendors.
+-- vendor_types — master-data list of vendor categories (per user's
+-- explicit decision, 2027-01-02, superseding an earlier draft of this
+-- migration that just reused vendors.type as a free-text column). Lets
+-- super-admin add/edit vendor types (Local Agent, Company Agent,
+-- General Purchasing Vendor, etc.) without a code change. Built
+-- directly in the v2 sys_id scheme ('VY' short code) since this is a
+-- brand-new table -- it is NOT part of the separate, larger pre-launch
+-- v1->v2 migration of the *existing* vendors table itself (that's
+-- tracked separately; vendors.sys_id stays in its current v1 format
+-- for now).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS `vendor_types` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `uuid` varchar(36) NOT NULL,
+  `sys_id` varchar(40) NOT NULL COMMENT 'e.g. THR-A27-VY-0000',
+  `name` varchar(100) NOT NULL COMMENT 'e.g. Local Agent, Company Agent, General Purchasing Vendor',
+  `status` tinyint(1) NOT NULL DEFAULT 1,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uuid` (`uuid`),
+  UNIQUE KEY `sys_id` (`sys_id`),
+  UNIQUE KEY `name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Seed the type that already exists in every current vendor row, so the
+-- migration doesn't leave existing data pointing at nothing. Exact
+-- sys_id is generated/inserted by the accompanying seed step (see
+-- migrations/hrm-eps-f2/f3-vendor-types-seed.php) -- not hardcoded here,
+-- since sys_id generation must go through generateV2IDs().
+
+-- =====================================================================
+-- vendors: two columns together, per user's explicit instruction -- a
+-- denormalized type label (kept in sync, fast to read/filter without a
+-- join) AND a vendor_type_sys_id FK reference to vendor_types (the
+-- actual source of truth). `type` stays as the existing column (already
+-- holds "local agent" for every current row); only vendor_type_sys_id
+-- and purchasing_category are new.
 -- =====================================================================
 ALTER TABLE `vendors`
+  ADD COLUMN `vendor_type_sys_id` varchar(40) DEFAULT NULL
+    COMMENT 'FK -> vendor_types.sys_id. Source of truth for vendor type; `type` column is kept as a denormalized label in sync with this.'
+    AFTER `type`,
   ADD COLUMN `purchasing_category` varchar(100) DEFAULT NULL
-    COMMENT 'Only meaningful when type = general_purchasing: a short free-text label like Electronics, Office Supplies, Furniture.'
-    AFTER `type`;
+    COMMENT 'Only meaningful for general-purchasing-type vendors: a short free-text label like Electronics, Office Supplies, Furniture.'
+    AFTER `vendor_type_sys_id`,
+  ADD INDEX `vendor_type_lookup` (`vendor_type_sys_id`);
 
 
 -- =====================================================================

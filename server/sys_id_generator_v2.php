@@ -87,6 +87,7 @@ function _v2Registry(): array
         'requisition_budgets'         => ['table' => 'requisition_budgets',         'short' => 'RB'],
         'purchases'                   => ['table' => 'purchases',                   'short' => 'PU'],
         'purchase_invoices'           => ['table' => 'purchase_invoices',           'short' => 'PI'],
+        'vendor_types'                => ['table' => 'vendor_types',                'short' => 'VY'],
     ];
 }
 

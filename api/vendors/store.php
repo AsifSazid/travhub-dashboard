@@ -38,23 +38,42 @@ $metaDataJson = buildMetaData(
 );
 
 try {
-    
+
     // make directory
     // Clean folder name parts
     $cleanSysId = preg_replace('/\s+/u', '', $uuid['sys_id']);
     $cleanFullName = preg_replace('/\s+/u', '', $data['name']);
-    
+
     // Make folder name
     $vendorFolderName = $cleanSysId . '_' . $cleanFullName;
-    
+
     makeDir('vendors', $vendorFolderName);
-    
+
+    // F3 follow-up (2027-01-02): vendor type is now chosen via the
+    // vendor_types master-data table (see migrations/hrm-eps-f2/
+    // f3-vendor-purchase-schema.sql + api/vendors/vendor-types.php),
+    // not a hardcoded default. `type` keeps the denormalized label in
+    // sync with vendor_type_sys_id for fast reads without a join.
+    // Falls back to 'local agent' only if the form somehow sends
+    // nothing, to avoid ever inserting an empty type.
+    $vendorTypeSysId = trim($data['vendor_type_sys_id'] ?? '');
+    $vendorTypeLabel = 'local agent';
+    if ($vendorTypeSysId) {
+        $typeRow = $pdo->prepare("SELECT name FROM vendor_types WHERE sys_id = ? LIMIT 1");
+        $typeRow->execute([$vendorTypeSysId]);
+        $fetchedName = $typeRow->fetchColumn();
+        if ($fetchedName) $vendorTypeLabel = $fetchedName;
+    }
+    $purchasingCategory = trim($data['purchasing_category'] ?? '') ?: null;
+
     // Prepare SQL
     $stmt = $pdo->prepare("
         INSERT INTO vendors (
             uuid,
             sys_id,
             type,
+            vendor_type_sys_id,
+            purchasing_category,
             name,
             email,
             phone,
@@ -63,14 +82,16 @@ try {
             internal_control_info,
             meta_data
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
 
     // Execute
     $stmt->execute([
         $uuid['uuid'],
         $uuid['sys_id'],
-        $data['type'] ?? 'local agent',
+        $vendorTypeLabel,
+        $vendorTypeSysId ?: null,
+        $purchasingCategory,
         strtoupper($data['name']),
         json_encode($data['email']),
         json_encode($data['phone']),

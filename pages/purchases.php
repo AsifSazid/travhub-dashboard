@@ -1,11 +1,14 @@
 <?php
 // PATH: /pages/purchases.php
 // F3 — General Purchasing Vendors: record a purchase against an approved
-// requisition (linking it to a vendor), manage general-purchasing
-// vendors, and upload/view invoices against a purchase. Gated the same
-// way requisition approval is gated -- anyone who can approve at least
-// one requisition tier can record purchases/upload invoices (recording
-// a purchase is a continuation of the approval workflow).
+// requisition (linking it to a vendor from the real Stakeholders ->
+// Vendors module, see pages/index-vendors.php / create-vendor.php), and
+// upload/view invoices against a purchase. Gated the same way
+// requisition approval is gated -- anyone who can approve at least one
+// requisition tier can record purchases/upload invoices (recording a
+// purchase is a continuation of the approval workflow). Vendor
+// creation/management itself lives on the Stakeholders -> Vendors
+// pages, not here (see backlog item F3, corrected 2027-01-02).
 
 include_once('./authenticate.php');
 require_once __DIR__ . '/../server/db_connection.php';
@@ -46,7 +49,7 @@ $API_BASE = rtrim($ip_port, '/');
     <!-- Purchase records -->
     <div class="flex items-center justify-between mb-2">
         <h3 class="text-sm font-bold text-gray-700">Purchase Records</h3>
-        <button id="manageVendorsBtn" class="text-sm text-indigo-600 hover:underline font-semibold">Manage Vendors</button>
+        <a href="index-vendors.php" class="text-sm text-indigo-600 hover:underline font-semibold">Manage Vendors &rarr;</a>
     </div>
     <div id="purchaseList" class="space-y-2"></div>
 </div>
@@ -111,29 +114,6 @@ $API_BASE = rtrim($ip_port, '/');
     </div>
 </div>
 
-<!-- Manage vendors modal -->
-<div id="vendorModal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <div class="p-5 border-b flex justify-between items-center">
-            <h2 class="font-bold text-gray-800">General Purchasing Vendors</h2>
-            <button id="closeVendorBtn" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
-        </div>
-        <div class="p-5 space-y-3">
-            <div id="vendorList" class="space-y-2 mb-4"></div>
-            <div class="pt-3 border-t space-y-3">
-                <h3 class="text-sm font-bold text-gray-700">Add Vendor</h3>
-                <div id="vendorError" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-3"></div>
-                <input type="text" id="vendorName" placeholder="Vendor name (e.g. Star Tech)" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
-                <input type="text" id="vendorCategory" placeholder="Category (e.g. Electronics)" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
-                <input type="text" id="vendorPhone" placeholder="Phone (optional)" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
-                <input type="text" id="vendorEmail" placeholder="Email (optional)" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
-                <textarea id="vendorAddress" placeholder="Address (optional)" rows="2" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
-                <button id="addVendorBtn" class="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold">Add Vendor</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 </main>
 <?php include '../elements/floating-menus.php'; ?>
 
@@ -173,14 +153,19 @@ $API_BASE = rtrim($ip_port, '/');
     }
 
     async function loadVendorsIntoSelect() {
-        const res = await fetch(`${API}?action=vendors&category=general_purchasing`);
+        // F3 follow-up (2027-01-02): pulls from the REAL vendor module
+        // (api/vendors/store.php / create-vendor.php), not a
+        // purpose-built vendor list. Shows every vendor (any type), with
+        // the type name visible, so any approver can record a purchase
+        // against any vendor -- not just General Purchasing Vendor type.
+        const res = await fetch(`${API}?action=vendors`);
         const json = await res.json();
         const sel = document.getElementById('recordVendor');
         if (json.status !== 'success' || !json.data.length) {
-            sel.innerHTML = '<option value="">No vendors yet — add one via Manage Vendors</option>';
+            sel.innerHTML = '<option value="">No vendors yet — add one on the Vendors page</option>';
             return;
         }
-        sel.innerHTML = json.data.map(v => `<option value="${escapeHtml(v.sys_id)}">${escapeHtml(v.name)}${v.purchasing_category ? ' (' + escapeHtml(v.purchasing_category) + ')' : ''}</option>`).join('');
+        sel.innerHTML = json.data.map(v => `<option value="${escapeHtml(v.sys_id)}">${escapeHtml(v.name)}${v.vendor_type_name ? ' (' + escapeHtml(v.vendor_type_name) + ')' : ''}</option>`).join('');
     }
 
     function openRecord(sysId, itemName, estimatedCost) {
@@ -277,51 +262,6 @@ $API_BASE = rtrim($ip_port, '/');
         fileInput.value = '';
         loadInvoices();
         loadPurchases();
-    };
-
-    // ── MANAGE VENDORS ───────────────────────────────────────
-    document.getElementById('manageVendorsBtn').onclick = () => {
-        document.getElementById('vendorModal').classList.remove('hidden');
-        loadVendorManageList();
-    };
-    document.getElementById('closeVendorBtn').onclick = () => document.getElementById('vendorModal').classList.add('hidden');
-
-    async function loadVendorManageList() {
-        const res = await fetch(`${API}?action=vendors&category=general_purchasing`);
-        const json = await res.json();
-        const list = document.getElementById('vendorList');
-        if (json.status !== 'success' || !json.data.length) {
-            list.innerHTML = '<p class="text-sm text-gray-400 text-center py-4">No vendors yet.</p>';
-            return;
-        }
-        list.innerHTML = json.data.map(v => `
-            <div class="bg-gray-50 rounded-lg p-3">
-                <span class="font-semibold text-sm text-gray-800">${escapeHtml(v.name)}</span>
-                ${v.purchasing_category ? `<span class="text-xs text-gray-400 ml-2">${escapeHtml(v.purchasing_category)}</span>` : ''}
-            </div>`).join('');
-    }
-
-    document.getElementById('addVendorBtn').onclick = async () => {
-        const name = document.getElementById('vendorName').value.trim();
-        const purchasing_category = document.getElementById('vendorCategory').value.trim();
-        const phone = document.getElementById('vendorPhone').value.trim();
-        const email = document.getElementById('vendorEmail').value.trim();
-        const address = document.getElementById('vendorAddress').value.trim();
-        const errBox = document.getElementById('vendorError');
-        errBox.classList.add('hidden');
-
-        const res = await fetch(`${API}?action=vendor_create`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, purchasing_category, phone, email, address })
-        });
-        const json = await res.json();
-        if (json.status !== 'success') { errBox.textContent = json.message; errBox.classList.remove('hidden'); return; }
-        document.getElementById('vendorName').value = '';
-        document.getElementById('vendorCategory').value = '';
-        document.getElementById('vendorPhone').value = '';
-        document.getElementById('vendorEmail').value = '';
-        document.getElementById('vendorAddress').value = '';
-        loadVendorManageList();
     };
 
     loadAwaiting();
