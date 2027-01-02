@@ -3,12 +3,16 @@ include_once('./authenticate.php');
 require_once __DIR__ . '/../server/db_connection.php';
 
 $myEmpId = $_SESSION['user_id'] ?? '';
+$myId    = $myEmpId; // document-requests-widget.php expects $myId
 
 $ip_port = @file_get_contents('../ippath.txt');
 
 if (empty($ip_port)) {
     $ip_port = "http://103.104.219.3:898/";
 }
+
+// document-requests-widget.php expects $API_BASE with no trailing slash.
+$API_BASE = rtrim($ip_port, '/');
 
 function safeText($value)
 {
@@ -47,54 +51,51 @@ function safeText($value)
 
         <!-- HR Document Downloads -->
         <div class="bg-white border border-gray-200 rounded-xl shadow-sm p-5 mb-6">
-            <h2 class="text-base font-semibold text-gray-800 mb-1 flex items-center gap-2">
-                <i class="fas fa-file-alt text-indigo-500"></i> My HR Documents
-            </h2>
-            <p class="text-xs text-gray-500 mb-4">এই documents গুলো শুধু তোমার নিজের — অন্য কেউ দেখতে পারবে না।</p>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <p class="text-xs text-gray-500 mb-4">NOC, Salary Certificate ও Appointment Letter এখন request করে HR approval-এর পর download করতে হয়।</p>
 
-                <!-- Salary Certificate -->
-                <a href="generate-salary-certificate.php?employee_id=<?php echo urlencode($myEmpId); ?>"
-                   target="_blank"
-                   class="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 hover:border-indigo-400 hover:bg-indigo-50 transition group text-center">
-                    <div class="w-10 h-10 rounded-full bg-indigo-100 group-hover:bg-indigo-200 flex items-center justify-center transition">
-                        <i class="fas fa-file-invoice-dollar text-indigo-600"></i>
-                    </div>
-                    <span class="text-xs font-medium text-gray-700 group-hover:text-indigo-700">Salary Certificate</span>
-                </a>
-
-                <!-- Appointment Letter -->
-                <a href="generate-appointment-letter.php?employee_id=<?php echo urlencode($myEmpId); ?>"
-                   target="_blank"
-                   class="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 hover:border-green-400 hover:bg-green-50 transition group text-center">
-                    <div class="w-10 h-10 rounded-full bg-green-100 group-hover:bg-green-200 flex items-center justify-center transition">
-                        <i class="fas fa-file-signature text-green-600"></i>
-                    </div>
-                    <span class="text-xs font-medium text-gray-700 group-hover:text-green-700">Appointment Letter</span>
-                </a>
-
-                <!-- NOC -->
-                <a href="generate-noc.php?employee_id=<?php echo urlencode($myEmpId); ?>"
-                   target="_blank"
-                   class="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 hover:border-amber-400 hover:bg-amber-50 transition group text-center">
-                    <div class="w-10 h-10 rounded-full bg-amber-100 group-hover:bg-amber-200 flex items-center justify-center transition">
-                        <i class="fas fa-stamp text-amber-600"></i>
-                    </div>
-                    <span class="text-xs font-medium text-gray-700 group-hover:text-amber-700">NOC Letter</span>
-                </a>
-
-                <!-- ID Card -->
+            <div class="flex flex-wrap gap-3">
                 <a href="generate-id-card.php?employee_id=<?php echo urlencode($myEmpId); ?>"
                    target="_blank"
-                   class="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 hover:border-rose-400 hover:bg-rose-50 transition group text-center">
-                    <div class="w-10 h-10 rounded-full bg-rose-100 group-hover:bg-rose-200 flex items-center justify-center transition">
+                   class="inline-flex items-center gap-2 p-3 rounded-xl border border-gray-200 hover:border-rose-400 hover:bg-rose-50 transition group">
+                    <div class="w-9 h-9 rounded-full bg-rose-100 group-hover:bg-rose-200 flex items-center justify-center transition">
                         <i class="fas fa-id-card text-rose-600"></i>
                     </div>
-                    <span class="text-xs font-medium text-gray-700 group-hover:text-rose-700">ID Card</span>
+                    <span class="text-sm font-medium text-gray-700 group-hover:text-rose-700">Download ID Card</span>
                 </a>
 
+                <button type="button" id="pmsDocNoc"
+                   class="inline-flex items-center gap-2 p-3 rounded-xl border border-gray-200 hover:border-purple-400 hover:bg-purple-50 transition group">
+                    <div class="w-9 h-9 rounded-full bg-purple-100 group-hover:bg-purple-200 flex items-center justify-center transition">
+                        <i class="fas fa-passport text-purple-600"></i>
+                    </div>
+                    <span class="text-sm font-medium text-gray-700 group-hover:text-purple-700">NOC Letter</span>
+                </button>
+
+                <button type="button" id="pmsDocAppointment"
+                   class="inline-flex items-center gap-2 p-3 rounded-xl border border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition group">
+                    <div class="w-9 h-9 rounded-full bg-blue-100 group-hover:bg-blue-200 flex items-center justify-center transition">
+                        <i class="fas fa-file-contract text-blue-600"></i>
+                    </div>
+                    <span class="text-sm font-medium text-gray-700 group-hover:text-blue-700">Appointment Letter</span>
+                </button>
+
+                <button type="button" id="pmsDocSalary"
+                   class="inline-flex items-center gap-2 p-3 rounded-xl border border-gray-200 hover:border-green-400 hover:bg-green-50 transition group">
+                    <div class="w-9 h-9 rounded-full bg-green-100 group-hover:bg-green-200 flex items-center justify-center transition">
+                        <i class="fas fa-file-invoice-dollar text-green-600"></i>
+                    </div>
+                    <span class="text-sm font-medium text-gray-700 group-hover:text-green-700">Salary Certificate</span>
+                </button>
             </div>
+
+            <?php $docReqModalOnly = true; include __DIR__ . '/document-requests-widget.php'; ?>
         </div>
+
+        <script>
+        document.getElementById('pmsDocNoc')?.addEventListener('click', () => window.DocReqWidget?.openNewRequest('noc'));
+        document.getElementById('pmsDocAppointment')?.addEventListener('click', () => window.DocReqWidget?.openNewRequest('appointment_letter'));
+        document.getElementById('pmsDocSalary')?.addEventListener('click', () => window.DocReqWidget?.openNewRequest('salary_certificate'));
+        </script>
 
         <!-- Payment History Header -->
         <div class="mb-4">

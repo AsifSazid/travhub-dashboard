@@ -522,14 +522,20 @@
     /* ══════════════════════════════════════════
        13. QUICK ACTIONS
     ══════════════════════════════════════════ */
+    function mpOpenDocRequest(docType) {
+        // Switch to the "Document Requests" tab, then open that widget's
+        // New Request modal pre-selected to the given document type.
+        document.querySelector('[data-mpsec="docrequests"]')?.click();
+        window.DocReqWidget?.openNewRequest(docType);
+    }
     document.getElementById('qaAppoint')?.addEventListener('click', () => {
-        alert('Appointment Letter — HR এর সাথে যোগাযোগ করুন। (Document generation coming soon)');
+        mpOpenDocRequest('appointment_letter');
     });
     document.getElementById('qaNoc')?.addEventListener('click', () => {
-        alert('NOC Letter — HR এর সাথে যোগাযোগ করুন।');
+        mpOpenDocRequest('noc');
     });
     document.getElementById('qaSalary')?.addEventListener('click', () => {
-        document.querySelector('[data-mpsec="payroll"]')?.click();
+        mpOpenDocRequest('salary_certificate');
     });
     document.getElementById('qaIdCard')?.addEventListener('click', () => {
         window.open('my-id-card.php', '_blank');

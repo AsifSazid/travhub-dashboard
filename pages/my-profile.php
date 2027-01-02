@@ -40,6 +40,7 @@ include __DIR__ . '/profile/_init.php';
             <?php include __DIR__ . '/profile/_sec-myinfo.php'; ?>
             <?php include __DIR__ . '/profile/_sec-attendance.php'; ?>
             <?php include __DIR__ . '/profile/_sec-documents.php'; ?>
+            <?php include __DIR__ . '/profile/_sec-docrequests.php'; ?>
             <?php include __DIR__ . '/profile/_sec-credentials.php'; ?>
             <?php include __DIR__ . '/profile/_sec-notifications.php'; ?>
             <?php include __DIR__ . '/profile/_sec-payroll.php'; ?>

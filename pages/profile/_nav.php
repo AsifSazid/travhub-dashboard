@@ -21,6 +21,11 @@
                     <span class="hidden md:inline">Documents</span>
                 </button>
 
+                <button class="mp-nav-btn" data-mpsec="docrequests">
+                    <span class="mp-nav-icon"><i class="fas fa-file-signature"></i></span>
+                    <span class="hidden md:inline">Document Requests</span>
+                </button>
+
                 <button class="mp-nav-btn" data-mpsec="credentials">
                     <span class="mp-nav-icon"><i class="fas fa-key"></i></span>
                     <span class="hidden md:inline">Credentials</span>

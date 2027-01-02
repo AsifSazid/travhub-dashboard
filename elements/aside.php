@@ -23,14 +23,37 @@ require_once __DIR__ . '/../server/permissions.php';
                 </a>
             </li>
 
-            <li>
-                <a href="my-pms.php"
-                    class="flex items-center p-3 rounded-lg 
-                   <?= $currentPage == 'my-pms.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
-                    <i class="fa-solid fa-wallet mr-3"></i>
-                    <span class="sidebar-text transition-all duration-300">My PMS</span>
-                </a>
-            </li>
+            <!-- Self Service Accordion -->
+            <div class="accordion-item mt-4" data-accordion="self-service">
+                <button type="button" class="accordion-toggle flex items-center justify-between w-full p-3 text-left rounded-lg text-gray-300 hover:bg-slate-700 transition">
+                    <div class="flex items-center">
+                        <i class="fas fa-user-circle mr-3"></i>
+                        <span class="font-medium sidebar-text transition-all duration-300">Self Service</span>
+                    </div>
+                    <i class="fas fa-chevron-down accordion-arrow transition-transform duration-200 sidebar-text"></i>
+                </button>
+
+                <div class="accordion-content ml-7 mt-1 space-y-1 hidden transition-all duration-300">
+                    <a href="my-profile.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'my-profile.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-id-badge mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">My Profile</span>
+                    </a>
+                    <a href="my-pms.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'my-pms.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fa-solid fa-wallet mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">My PMS</span>
+                    </a>
+                    <a href="document-requests.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'document-requests.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-file-signature mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Document Requests</span>
+                    </a>
+                </div>
+            </div>
 
             <!-- Stake Holder Accordion -->
             <div class="accordion-item mt-4" data-accordion="stake-holder">
