@@ -78,6 +78,8 @@ function _v2Registry(): array
         'investor_deals'      => ['table' => 'investor_deals',      'short' => 'IV'],
         'investor_returns'    => ['table' => 'investor_returns',    'short' => 'IR'],
         'gateway_charge_rates' => ['table' => 'gateway_charge_rates', 'short' => 'GC'],
+        'document_requests'           => ['table' => 'document_requests',           'short' => 'DR'],
+        'document_request_templates'  => ['table' => 'document_request_templates',  'short' => 'DT'],
     ];
 }
 

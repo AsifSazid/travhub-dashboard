@@ -14,6 +14,11 @@ if ((string)($_SESSION['role'] ?? '') !== '0') {
           </div>';
     exit;
 }
+
+$ip_port  = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) { $ip_port = "https://dev.travhub.com.bd/"; }
+$ip_port  = rtrim($ip_port, '/') . '/';
+$API_BASE = rtrim($ip_port, '/');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -22,18 +27,27 @@ if ((string)($_SESSION['role'] ?? '') !== '0') {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Document Request Templates — Settings</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link rel="stylesheet" href="../assets/css/style.css">
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body class="bg-gray-50 font-sans min-h-screen">
+<?php include '../elements/header.php'; ?>
+<?php include '../elements/aside.php'; ?>
 
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="max-w-3xl mx-auto px-4 py-6">
     <h1 class="text-xl font-bold text-gray-800 mb-1">Document Request Templates</h1>
     <p class="text-sm text-gray-500 mb-6">Set the default validity window and an optional custom template body for each document type. NOC has no fixed validity here (the employee chooses the date range per request).</p>
 
     <div id="tplList" class="space-y-4"></div>
 </div>
+</main>
+<?php include '../elements/floating-menus.php'; ?>
 
 <script>
-const API = 'api/document-requests/template-settings.php';
+const API_BASE = "<?= $API_BASE ?>";
+const API = API_BASE + '/api/document-requests/template-settings.php';
 
 // Per document-type variable catalogue -- must mirror the $templateValues
 // array each pages/generate-*.php builds for fillTemplatePlaceholders().
@@ -166,6 +180,7 @@ async function loadTemplates() {
 
 loadTemplates();
 </script>
+<script src="../assets/js/script.js?time=<?php echo time(); ?>"></script>
 
 </body>
 </html>

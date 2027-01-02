@@ -5,10 +5,14 @@
 // themselves (no HR permission needed to request their own documents).
 
 include_once('./authenticate.php');
-require_once __DIR__ . '/../server/db_connection.php';
 
 $myId   = $_SESSION['user_id'] ?? '';
 $myName = $_SESSION['user_name'] ?? '';
+
+$ip_port  = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) { $ip_port = "https://dev.travhub.com.bd/"; }
+$ip_port  = rtrim($ip_port, '/') . '/';
+$API_BASE = rtrim($ip_port, '/');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -17,9 +21,15 @@ $myName = $_SESSION['user_name'] ?? '';
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My Document Requests</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link rel="stylesheet" href="../assets/css/style.css">
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body class="bg-gray-50 font-sans min-h-screen">
+<?php include '../elements/header.php'; ?>
+<?php include '../elements/aside.php'; ?>
 
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="max-w-3xl mx-auto px-4 py-6">
     <h1 class="text-xl font-bold text-gray-800 mb-1">Document Requests</h1>
     <p class="text-sm text-gray-500 mb-6">Request HR documents (NOC, Salary Certificate, Appointment Letter, Experience Certificate) and download them once approved.</p>
@@ -32,6 +42,8 @@ $myName = $_SESSION['user_name'] ?? '';
     <!-- Request list -->
     <div id="reqList" class="space-y-3"></div>
 </div>
+</main>
+<?php include '../elements/floating-menus.php'; ?>
 
 <!-- New request modal -->
 <div id="reqModal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
@@ -132,7 +144,8 @@ $myName = $_SESSION['user_name'] ?? '';
 </div>
 
 <script>
-const API = 'api/document-requests/endpoints.php';
+const API_BASE = "<?= $API_BASE ?>";
+const API = API_BASE + '/api/document-requests/endpoints.php';
 
 function escapeHtml(str) {
     return String(str ?? '').replace(/[&<>"']/g, ch => ({
@@ -235,6 +248,7 @@ document.getElementById('submitBtn').onclick = async () => {
 window.__myId = <?php echo json_encode($myId); ?>;
 loadRequests();
 </script>
+<script src="../assets/js/script.js?time=<?php echo time(); ?>"></script>
 
 </body>
 </html>

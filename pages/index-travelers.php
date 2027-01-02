@@ -1,3 +1,12 @@
+<?php include_once('./authenticate.php'); ?>
+<?php 
+    $ip_port = @file_get_contents('../ippath.txt');
+    if (empty($ip_port)) {
+        $ip_port = "http://103.104.219.3:898";
+    }
+    $storeAllTravelerApi = $ip_port . "api/travelers/all-travelers.php";
+?>
+    
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -118,15 +127,6 @@
     </script>
 </head>
 <body class="bg-gray-50 font-sans antialiased">
-
-    <?php include_once('./authenticate.php'); ?>
-    <?php 
-        $ip_port = @file_get_contents('../ippath.txt');
-        if (empty($ip_port)) {
-            $ip_port = "http://103.104.219.3:898";
-        }
-        $storeAllTravelerApi = $ip_port . "api/travelers/all-travelers.php";
-    ?>
     <?php include '../elements/header.php'; ?>
     <?php include '../elements/aside.php'; ?>
 

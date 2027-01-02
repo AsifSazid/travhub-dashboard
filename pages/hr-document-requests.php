@@ -8,6 +8,11 @@ require_once __DIR__ . '/../server/db_connection.php';
 require_once __DIR__ . '/../server/hrm_permissions.php';
 
 requireHrm($pdo, 'hr_docs_generate', false);
+
+$ip_port  = @file_get_contents('../ippath.txt');
+if (empty($ip_port)) { $ip_port = "https://dev.travhub.com.bd/"; }
+$ip_port  = rtrim($ip_port, '/') . '/';
+$API_BASE = rtrim($ip_port, '/');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -16,9 +21,15 @@ requireHrm($pdo, 'hr_docs_generate', false);
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HR — Document Requests</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<link rel="icon" type="image/png" href="../assets/images/logo/round-logo.png" sizes="16x16">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link rel="stylesheet" href="../assets/css/style.css">
 </head>
-<body class="bg-gray-50 min-h-screen">
+<body class="bg-gray-50 font-sans min-h-screen">
+<?php include '../elements/header.php'; ?>
+<?php include '../elements/aside.php'; ?>
 
+<main id="mainContent" class="pt-16 pl-64 transition-all duration-300">
 <div class="max-w-4xl mx-auto px-4 py-6">
     <h1 class="text-xl font-bold text-gray-800 mb-1">Document Requests — HR Queue</h1>
     <p class="text-sm text-gray-500 mb-6">Review, approve, or reject employee document requests.</p>
@@ -32,6 +43,8 @@ requireHrm($pdo, 'hr_docs_generate', false);
 
     <div id="reqList" class="space-y-3"></div>
 </div>
+</main>
+<?php include '../elements/floating-menus.php'; ?>
 
 <!-- Reject modal -->
 <div id="rejectModal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
@@ -61,7 +74,8 @@ requireHrm($pdo, 'hr_docs_generate', false);
 </div>
 
 <script>
-const API = 'api/document-requests/hr-endpoints.php';
+const API_BASE = "<?= $API_BASE ?>";
+const API = API_BASE + '/api/document-requests/hr-endpoints.php';
 let currentFilter = '';
 let activeSysId = null;
 
@@ -216,6 +230,7 @@ document.querySelectorAll('.filterBtn').forEach(btn => {
 
 loadList();
 </script>
+<script src="../assets/js/script.js?time=<?php echo time(); ?>"></script>
 
 </body>
 </html>
