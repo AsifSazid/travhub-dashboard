@@ -31,6 +31,7 @@ require_once '../../server/db_connection.php';
 require_once '../../server/sys_id_generator_v2.php';
 require_once '../../server/generate_meta_data.php';
 require_once '../../server/requisition_permissions.php';
+require_once '../../server/requisition_notify.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -47,6 +48,21 @@ if ($method === 'POST') {
     if (empty($action)) $action = $body['action'] ?? '';
 }
 
+// Decorates a row set with SLA aging info + a simple "is_grouped" flag
+// for the duplicate/similar-request clustering (Phase 2). Shared by
+// both 'list' and 'all' so they stay in sync.
+function decorateRequisitionRows(array $rows, array $slaSettings): array
+{
+    foreach ($rows as &$r) {
+        $r['is_grouped'] = $r['cluster_sys_id'] && $r['cluster_sys_id'] !== $r['sys_id'];
+        $aging = requisitionAgingInfo((int)$r['tier'], $r['created_at'], $slaSettings);
+        $r['days_pending'] = $aging['days_pending'];
+        $r['is_stale'] = in_array($r['status'], ['pending', 'under_review'], true) && $aging['is_stale'];
+    }
+    unset($r);
+    return $rows;
+}
+
 try {
     switch ($action) {
 
@@ -60,7 +76,7 @@ try {
             $sql = "
                 SELECT r.sys_id, r.employee_sys_id, e.name AS employee_name,
                        r.item_name, r.reason, r.urgency, r.estimated_cost, r.quantity,
-                       r.tier, r.status, r.rejection_reason, r.approved_by, r.approved_at, r.created_at
+                       r.tier, r.cluster_sys_id, r.status, r.rejection_reason, r.approved_by, r.approved_at, r.created_at
                 FROM requisitions r
                 LEFT JOIN employees e ON e.sys_id = r.employee_sys_id
                 WHERE r.tier IN ($placeholders)
@@ -73,8 +89,9 @@ try {
             $sql .= " ORDER BY r.created_at DESC";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
+            $rows = decorateRequisitionRows($stmt->fetchAll(PDO::FETCH_ASSOC), getRequisitionSlaSettings($pdo));
             ob_clean();
-            echo json_encode(['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+            echo json_encode(['status' => 'success', 'data' => $rows]);
             break;
 
         // ── ALL (full transparency view, any tier) ────────────
@@ -83,7 +100,7 @@ try {
             $sql = "
                 SELECT r.sys_id, r.employee_sys_id, e.name AS employee_name,
                        r.item_name, r.reason, r.urgency, r.estimated_cost, r.quantity,
-                       r.tier, r.status, r.rejection_reason, r.approved_by, r.approved_at, r.created_at
+                       r.tier, r.cluster_sys_id, r.status, r.rejection_reason, r.approved_by, r.approved_at, r.created_at
                 FROM requisitions r
                 LEFT JOIN employees e ON e.sys_id = r.employee_sys_id
             ";
@@ -95,8 +112,9 @@ try {
             $sql .= " ORDER BY r.created_at DESC";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
+            $rows = decorateRequisitionRows($stmt->fetchAll(PDO::FETCH_ASSOC), getRequisitionSlaSettings($pdo));
             ob_clean();
-            echo json_encode(['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+            echo json_encode(['status' => 'success', 'data' => $rows]);
             break;
 
         // ── APPROVE ────────────────────────────────────────────
@@ -122,6 +140,8 @@ try {
                 SET status = 'approved', approved_by = ?, approved_at = NOW()
                 WHERE sys_id = ?
             ")->execute([$myId, $sysId]);
+
+            notifyEmployeeOfRequisitionDecision($pdo, $req['employee_sys_id'], $sysId, $req['item_name'], 'approved');
 
             ob_clean();
             echo json_encode(['status' => 'success', 'message' => 'Requisition approved']);
@@ -151,6 +171,8 @@ try {
                 WHERE sys_id = ?
             ")->execute([$reason, $myId, $sysId]);
 
+            notifyEmployeeOfRequisitionDecision($pdo, $req['employee_sys_id'], $sysId, $req['item_name'], 'rejected', $reason);
+
             ob_clean();
             echo json_encode(['status' => 'success', 'message' => 'Requisition rejected']);
             break;
@@ -172,6 +194,8 @@ try {
                 INSERT INTO requisition_comments (uuid, sys_id, requisition_sys_id, employee_sys_id, comment, meta_data)
                 VALUES (?, ?, ?, ?, ?, ?)
             ")->execute([$ids['uuid'], $ids['sys_id'], $sysId, $myId, $comment, $meta]);
+
+            notifyRequisitionCommentParticipants($pdo, $sysId, $myId, $_SESSION['user_name'] ?? $myId);
 
             ob_clean();
             echo json_encode(['status' => 'success', 'message' => 'Comment added']);

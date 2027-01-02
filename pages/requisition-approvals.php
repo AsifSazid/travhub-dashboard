@@ -40,7 +40,8 @@ $API_BASE = rtrim($ip_port, '/');
 <div class="max-w-4xl mx-auto px-4 py-6">
     <div class="flex items-center justify-between mb-1 flex-wrap gap-2">
         <h2 class="text-lg font-bold text-gray-800">Requisition Approvals</h2>
-        <div class="flex items-center gap-2 text-sm">
+        <div class="flex items-center gap-3 text-sm">
+            <a href="requisition-delegations.php" class="text-indigo-600 hover:underline font-semibold">Manage Delegations</a>
             <label class="flex items-center gap-1.5">
                 <input type="checkbox" id="seeAllToggle"> Show all requisitions (every tier)
             </label>
@@ -141,8 +142,12 @@ $API_BASE = rtrim($ip_port, '/');
                     <button data-sys-id="${escapeHtml(r.sys_id)}" data-tier="${r.tier}" class="approveBtn px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 font-semibold">Approve</button>
                     <button data-sys-id="${escapeHtml(r.sys_id)}" data-tier="${r.tier}" class="rejectBtn px-3 py-1.5 text-xs bg-red-600 text-white rounded-lg hover:bg-red-700 font-semibold">Reject</button>
                 </div>` : '';
+            const staleBadge = r.is_stale
+                ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700">Pending ${r.days_pending}d — past SLA</span>` : '';
+            const groupBadge = r.is_grouped
+                ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">Grouped with similar requests</span>` : '';
             return `
-                <div class="bg-white border border-gray-200 rounded-xl p-4">
+                <div class="bg-white border ${r.is_stale ? 'border-red-200' : 'border-gray-200'} rounded-xl p-4">
                     <div class="flex justify-between items-start flex-wrap gap-2">
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
@@ -150,6 +155,8 @@ $API_BASE = rtrim($ip_port, '/');
                                 <span class="text-[11px] px-2 py-0.5 rounded-full ${badge}">${escapeHtml(r.status)}</span>
                                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">${tierLabels[r.tier] ?? ''}</span>
                                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-600">${urgencyLabels[r.urgency] ?? ''}</span>
+                                ${staleBadge}
+                                ${groupBadge}
                             </div>
                             <p class="text-xs text-gray-400 mt-1">${escapeHtml(r.employee_name || r.employee_sys_id)} &middot; ${escapeHtml(r.sys_id)} &middot; ৳${Number(r.estimated_cost).toLocaleString()} &times; ${r.quantity} &middot; ${escapeHtml(r.created_at)}</p>
                             ${r.reason ? `<p class="text-sm text-gray-600 mt-1">${escapeHtml(r.reason)}</p>` : ''}
@@ -224,7 +231,7 @@ $API_BASE = rtrim($ip_port, '/');
         list.innerHTML = json.data.map(c => `
             <div class="bg-gray-50 rounded-lg p-3">
                 <div class="flex justify-between items-baseline">
-                    <span class="text-xs font-semibold text-gray-700">${escapeHtml(c.employee_name || c.employee_sys_id)}</span>
+                    <span class="text-xs font-semibold text-gray-700">${escapeHtml(c.employee_name || c.employee_sys_id)}${c.designation ? ` <span class="font-normal text-gray-400">(${escapeHtml(c.designation)})</span>` : ''}</span>
                     <span class="text-[10px] text-gray-400">${escapeHtml(c.created_at)}</span>
                 </div>
                 <p class="text-sm text-gray-700 mt-1">${escapeHtml(c.comment)}</p>

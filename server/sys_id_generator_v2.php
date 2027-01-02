@@ -83,6 +83,10 @@ function _v2Registry(): array
         'requisitions'                => ['table' => 'requisitions',                'short' => 'RQ'],
         'requisition_comments'        => ['table' => 'requisition_comments',        'short' => 'RC'],
         'requisition_threshold_audit' => ['table' => 'requisition_threshold_audit', 'short' => 'RA'],
+        'requisition_delegations'     => ['table' => 'requisition_delegations',     'short' => 'RD'],
+        'requisition_budgets'         => ['table' => 'requisition_budgets',         'short' => 'RB'],
+        'purchases'                   => ['table' => 'purchases',                   'short' => 'PU'],
+        'purchase_invoices'           => ['table' => 'purchase_invoices',           'short' => 'PI'],
     ];
 }
 

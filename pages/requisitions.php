@@ -38,9 +38,11 @@ $API_BASE = rtrim($ip_port, '/');
     </div>
     <p class="text-sm text-gray-500 mb-6">Request an asset or resource (monitor, laptop, a broken chair that needs replacing, etc). Requests above a small amount need Managing Director or Director approval before any purchase.</p>
 
-    <button id="newReqBtn" class="mb-6 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700">
+    <button id="newReqBtn" class="mb-4 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700">
         + New Requisition
     </button>
+
+    <div id="budgetBox" class="hidden mb-6 bg-white border border-gray-200 rounded-xl p-4 text-sm"></div>
 
     <div id="reqList" class="space-y-3"></div>
 </div>
@@ -145,6 +147,25 @@ $API_BASE = rtrim($ip_port, '/');
         return 3;
     }
 
+    async function loadBudget() {
+        const res = await fetch(`${API}?action=budget`);
+        const json = await res.json();
+        const box = document.getElementById('budgetBox');
+        if (json.status !== 'success' || !json.data) { box.classList.add('hidden'); return; }
+        const b = json.data;
+        const pct = b.annual_allocation > 0 ? Math.min(100, (b.spent / b.annual_allocation) * 100) : 0;
+        box.classList.remove('hidden');
+        box.innerHTML = `
+            <div class="flex justify-between items-center mb-1">
+                <span class="font-semibold text-gray-700">${b.budget_year} Budget</span>
+                <span class="text-gray-500">৳${Number(b.spent).toLocaleString()} / ৳${Number(b.annual_allocation).toLocaleString()} used</span>
+            </div>
+            <div class="w-full bg-gray-100 rounded-full h-2">
+                <div class="h-2 rounded-full ${pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-indigo-500'}" style="width:${pct}%"></div>
+            </div>
+            <p class="text-xs text-gray-400 mt-1">৳${Number(b.remaining).toLocaleString()} remaining</p>`;
+    }
+
     async function loadRequisitions() {
         const res = await fetch(`${API}?action=my_requisitions`);
         const json = await res.json();
@@ -157,14 +178,20 @@ $API_BASE = rtrim($ip_port, '/');
             const badge = statusColors[r.status] ?? 'bg-gray-100 text-gray-600';
             const rejectedNote = r.status === 'rejected' && r.rejection_reason
                 ? `<p class="text-xs text-red-600 mt-1">Reason: ${escapeHtml(r.rejection_reason)}</p>` : '';
+            const staleBadge = r.is_stale
+                ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700">Pending ${r.days_pending}d — past SLA</span>` : '';
+            const groupBadge = r.is_grouped
+                ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">Grouped with similar requests</span>` : '';
             return `
-                <div class="bg-white border border-gray-200 rounded-xl p-4">
+                <div class="bg-white border ${r.is_stale ? 'border-red-200' : 'border-gray-200'} rounded-xl p-4">
                     <div class="flex justify-between items-start">
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="font-semibold text-sm text-gray-800">${escapeHtml(r.item_name)}</span>
                                 <span class="text-[11px] px-2 py-0.5 rounded-full ${badge}">${escapeHtml(r.status)}</span>
                                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">${tierLabels[r.tier] ?? ''}</span>
+                                ${staleBadge}
+                                ${groupBadge}
                             </div>
                             <p class="text-xs text-gray-400 mt-1">${escapeHtml(r.sys_id)} &middot; ৳${Number(r.estimated_cost).toLocaleString()} &times; ${r.quantity} &middot; ${escapeHtml(r.created_at)}</p>
                             ${rejectedNote}
@@ -212,6 +239,7 @@ $API_BASE = rtrim($ip_port, '/');
         }
         document.getElementById('reqModal').classList.add('hidden');
         loadRequisitions();
+        loadBudget();
     };
 
     async function openThread(sysId) {
@@ -230,7 +258,7 @@ $API_BASE = rtrim($ip_port, '/');
         list.innerHTML = json.data.map(c => `
             <div class="bg-gray-50 rounded-lg p-3">
                 <div class="flex justify-between items-baseline">
-                    <span class="text-xs font-semibold text-gray-700">${escapeHtml(c.employee_name || c.employee_sys_id)}</span>
+                    <span class="text-xs font-semibold text-gray-700">${escapeHtml(c.employee_name || c.employee_sys_id)}${c.designation ? ` <span class="font-normal text-gray-400">(${escapeHtml(c.designation)})</span>` : ''}</span>
                     <span class="text-[10px] text-gray-400">${escapeHtml(c.created_at)}</span>
                 </div>
                 <p class="text-sm text-gray-700 mt-1">${escapeHtml(c.comment)}</p>
@@ -250,6 +278,7 @@ $API_BASE = rtrim($ip_port, '/');
     };
 
     loadThresholds().then(loadRequisitions);
+    loadBudget();
 })();
 </script>
 

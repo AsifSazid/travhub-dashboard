@@ -66,6 +66,18 @@ require_once __DIR__ . '/../server/requisition_permissions.php';
                         <i class="fas fa-clipboard-check mr-3"></i>
                         <span class="sidebar-text transition-all duration-300">Requisition Approvals</span>
                     </a>
+                    <a href="requisition-delegations.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'requisition-delegations.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-user-clock mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Requisition Delegations</span>
+                    </a>
+                    <a href="purchases.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'purchases.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-store mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Purchases &amp; Vendors</span>
+                    </a>
                     <?php endif; ?>
                     <?php if ((string)($_SESSION['role'] ?? '') === '0'): ?>
                     <a href="requisition-threshold-settings.php"

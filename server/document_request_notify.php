@@ -43,7 +43,7 @@ function notifyHrOfNewDocumentRequest(PDO $pdo, string $requestSysId, string $em
     $docLabel = str_replace('_', ' ', ucwords($documentType, '_'));
     $title = "New document request: {$docLabel}";
     $body  = "{$employeeName} requested a {$docLabel} ({$requestSysId}). Review it in the document requests queue.";
-    $link  = '/pages/hr-document-requests.php?sys_id=' . urlencode($requestSysId);
+    $link  = 'hr-document-requests.php?sys_id=' . urlencode($requestSysId);
 
     foreach ($recipients as $empSysId) {
         $ids  = generateV2IDs($pdo, 'notifications');
@@ -72,7 +72,7 @@ function notifyEmployeeOfDocumentRequestDecision(PDO $pdo, string $employeeSysId
         $body  = "Your request for {$docLabel} ({$requestSysId}) was rejected" .
                  ($rejectionReason ? ": {$rejectionReason}" : '.');
     }
-    $link = '/pages/document-requests.php?sys_id=' . urlencode($requestSysId);
+    $link = 'document-requests.php?sys_id=' . urlencode($requestSysId);
 
     $ids  = generateV2IDs($pdo, 'notifications');
     $meta = buildMetaData(null, 'system');
