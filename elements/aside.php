@@ -7,6 +7,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 // Most pages already have $pdo; connect only if this one does not.
 if (!isset($pdo)) { require_once __DIR__ . '/../server/db_connection.php'; }
 require_once __DIR__ . '/../server/permissions.php';
+require_once __DIR__ . '/../server/requisition_permissions.php';
 
 ?>
 
@@ -52,6 +53,28 @@ require_once __DIR__ . '/../server/permissions.php';
                         <i class="fas fa-file-signature mr-3"></i>
                         <span class="sidebar-text transition-all duration-300">Document Requests</span>
                     </a>
+                    <a href="requisitions.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'requisitions.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-box-open mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">My Requisitions</span>
+                    </a>
+                    <?php if (approvableRequisitionTiers($pdo)): ?>
+                    <a href="requisition-approvals.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'requisition-approvals.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-clipboard-check mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Requisition Approvals</span>
+                    </a>
+                    <?php endif; ?>
+                    <?php if ((string)($_SESSION['role'] ?? '') === '0'): ?>
+                    <a href="requisition-threshold-settings.php"
+                        class="flex items-center p-3 rounded-lg
+                       <?= $currentPage == 'requisition-threshold-settings.php' ? 'bg-slate-700 text-white' : 'text-gray-300 hover:bg-slate-700' ?>">
+                        <i class="fas fa-sliders-h mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">Requisition Thresholds</span>
+                    </a>
+                    <?php endif; ?>
                 </div>
             </div>
 

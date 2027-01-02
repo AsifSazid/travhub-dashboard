@@ -80,6 +80,9 @@ function _v2Registry(): array
         'gateway_charge_rates' => ['table' => 'gateway_charge_rates', 'short' => 'GC'],
         'document_requests'           => ['table' => 'document_requests',           'short' => 'DR'],
         'document_request_templates'  => ['table' => 'document_request_templates',  'short' => 'DT'],
+        'requisitions'                => ['table' => 'requisitions',                'short' => 'RQ'],
+        'requisition_comments'        => ['table' => 'requisition_comments',        'short' => 'RC'],
+        'requisition_threshold_audit' => ['table' => 'requisition_threshold_audit', 'short' => 'RA'],
     ];
 }
 
