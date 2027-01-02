@@ -210,6 +210,30 @@ $employmentType = $company['employment_type'] ?? 'permanent';
 $statusLine = $employmentType === 'permanent'
     ? 'is a permanent employee of this organization'
     : ($employmentType === 'intern' ? 'is currently engaged as an Intern with this organization' : 'is currently a Probationary Employee of this organization');
+
+$customBody = $docRequest['custom_template_body'];
+
+// Lets HR-authored custom template text reference dynamic fields via
+// {{token}} without needing raw PHP. Deliberately does NOT htmlspecialchars()
+// substituted values -- HR is trusted to author HTML/inline-tag template
+// text, same trust level as the existing hardcoded body strings. Note:
+// this only overrides the opening/closing intro sentences -- the salary
+// breakdown table itself (structured data) always stays fixed.
+function fillTemplatePlaceholders(string $template, array $values): string {
+    return strtr($template, array_combine(
+        array_map(fn($k) => '{{' . $k . '}}', array_keys($values)),
+        array_values($values)
+    ));
+}
+
+$templateValues = [
+    'name'         => alv($fullName, '[Employee Full Name]'),
+    'designation'  => alv($designation),
+    'department'   => alv($department),
+    'join_date'    => $joinDateFormatted,
+    'status_line'  => $statusLine,
+    'period_label' => $periodLabel ? htmlspecialchars($periodLabel, ENT_QUOTES, 'UTF-8') : '',
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -251,9 +275,13 @@ $statusLine = $employmentType === 'permanent'
 
 <p><strong>TO WHOM IT MAY CONCERN</strong></p>
 
+<?php if ($customBody !== null): ?>
+<?php echo fillTemplatePlaceholders($customBody, $templateValues); ?>
+<?php else: ?>
 <p>This is to certify that <strong><?php echo alv($fullName, '[Employee Full Name]'); ?></strong>, holding the position of <strong><?php echo alv($designation); ?></strong> in the <?php echo alv($department); ?> department, <?php echo $statusLine; ?>, having joined on <?php echo $joinDateFormatted; ?>.</p>
 
 <p>As per our records, <?php echo alv($fullName, 'the above-named employee'); ?>'s gross monthly salary<?php echo $periodLabel ? ' for the period <strong>' . htmlspecialchars($periodLabel, ENT_QUOTES, 'UTF-8') . '</strong>' : ''; ?> is as follows:</p>
+<?php endif; ?>
 
 <?php if (count($salaryPeriods) > 1): ?>
     <?php foreach ($salaryPeriods as $sp): ?>

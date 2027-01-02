@@ -35,6 +35,44 @@ if ((string)($_SESSION['role'] ?? '') !== '0') {
 <script>
 const API = 'api/document-requests/template-settings.php';
 
+// Per document-type variable catalogue -- must mirror the $templateValues
+// array each pages/generate-*.php builds for fillTemplatePlaceholders().
+// Keep this list in sync whenever a generator's $templateValues changes.
+const TEMPLATE_VARS = {
+    noc: [
+        { token: 'name', label: 'Employee Name' },
+        { token: 'designation', label: 'Designation' },
+        { token: 'department', label: 'Department' },
+        { token: 'join_date', label: 'Date of Joining' },
+        { token: 'last_working_date', label: 'Last Working Date (resigned only)' },
+        { token: 'purpose_text', label: 'Purpose Phrase (e.g. "obtain a visa...")' },
+        { token: 'date_clause', label: 'Date Range Clause (e.g. "for the period from...")' },
+    ],
+    experience_certificate: [
+        { token: 'name', label: 'Employee Name' },
+        { token: 'designation', label: 'Designation' },
+        { token: 'department', label: 'Department' },
+        { token: 'join_date', label: 'Date of Joining' },
+        { token: 'last_working_date', label: 'Last Working Date' },
+        { token: 'role_label', label: 'Role Label (employee / Intern / Probationary Employee)' },
+    ],
+    salary_certificate: [
+        { token: 'name', label: 'Employee Name' },
+        { token: 'designation', label: 'Designation' },
+        { token: 'department', label: 'Department' },
+        { token: 'join_date', label: 'Date of Joining' },
+        { token: 'status_line', label: 'Employment Status Line' },
+        { token: 'period_label', label: 'Period Label (if a date range was requested)' },
+    ],
+    appointment_letter: [
+        { token: 'name', label: 'Employee Name' },
+        { token: 'surname', label: 'Surname (for "Dear ...")' },
+        { token: 'designation', label: 'Designation' },
+        { token: 'department', label: 'Department' },
+        { token: 'engagement_label', label: 'Engagement Label (permanent worker / Intern / Probationary Employee)' },
+    ],
+};
+
 function escapeHtml(str) {
     return String(str ?? '').replace(/[&<>"']/g, ch => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -49,7 +87,13 @@ async function loadTemplates() {
         list.innerHTML = `<p class="text-sm text-red-600">${escapeHtml(json.message)}</p>`;
         return;
     }
-    list.innerHTML = json.data.map(t => `
+    list.innerHTML = json.data.map(t => {
+        const vars = TEMPLATE_VARS[t.document_type] || [];
+        const chips = vars.map(v => `
+            <button type="button" class="varChip px-2 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-md text-xs font-mono"
+                    data-token="${v.token}" title="${escapeHtml(v.label)}">{{${v.token}}}</button>
+        `).join('');
+        return `
         <div class="bg-white border border-gray-200 rounded-xl p-4">
             <h3 class="font-semibold text-sm text-gray-800 mb-3">${escapeHtml(t.display_name)}</h3>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
@@ -61,13 +105,43 @@ async function loadTemplates() {
                 </div>
                 <div class="sm:col-span-2">
                     <label class="block text-xs font-medium text-gray-600 mb-1">Custom template override (optional, leave blank for default wording)</label>
-                    <textarea class="customBodyInput w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" rows="2">${escapeHtml(t.custom_template_body ?? '')}</textarea>
+                    <textarea class="customBodyInput w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" rows="4">${escapeHtml(t.custom_template_body ?? '')}</textarea>
+                    ${vars.length ? `
+                    <div class="mt-2">
+                        <div class="text-xs text-gray-500 mb-1">Click to insert at cursor:</div>
+                        <div class="flex flex-wrap gap-1.5">${chips}</div>
+                    </div>` : ''}
                 </div>
             </div>
             <button class="saveBtn mt-3 px-4 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700" data-sys="${t.sys_id}">Save</button>
             <span class="saveMsg text-xs text-green-600 ml-2 hidden">Saved</span>
         </div>
-    `).join('');
+    `;
+    }).join('');
+
+    // Remember the last-focused textarea per card so a chip click (which
+    // blurs the textarea) still inserts at the right cursor position.
+    document.querySelectorAll('.customBodyInput').forEach(ta => {
+        ta.addEventListener('focus', () => { ta.dataset.lastSelStart = ta.selectionStart; ta.dataset.lastSelEnd = ta.selectionEnd; });
+        ta.addEventListener('keyup', () => { ta.dataset.lastSelStart = ta.selectionStart; ta.dataset.lastSelEnd = ta.selectionEnd; });
+        ta.addEventListener('click', () => { ta.dataset.lastSelStart = ta.selectionStart; ta.dataset.lastSelEnd = ta.selectionEnd; });
+    });
+
+    document.querySelectorAll('.varChip').forEach(chip => {
+        chip.onclick = () => {
+            const card = chip.closest('div.bg-white');
+            const ta = card.querySelector('.customBodyInput');
+            const token = `{{${chip.dataset.token}}}`;
+            const start = ta.dataset.lastSelStart !== undefined ? parseInt(ta.dataset.lastSelStart, 10) : ta.value.length;
+            const end = ta.dataset.lastSelEnd !== undefined ? parseInt(ta.dataset.lastSelEnd, 10) : ta.value.length;
+            ta.value = ta.value.slice(0, start) + token + ta.value.slice(end);
+            const newPos = start + token.length;
+            ta.focus();
+            ta.setSelectionRange(newPos, newPos);
+            ta.dataset.lastSelStart = newPos;
+            ta.dataset.lastSelEnd = newPos;
+        };
+    });
 
     document.querySelectorAll('.saveBtn').forEach(btn => {
         btn.onclick = async () => {

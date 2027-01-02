@@ -50,6 +50,28 @@ $lastWorkingDate = fmtDate($company['last_working_date'] ?? date('Y-m-d')) ?? $i
 
 $employmentType = $company['employment_type'] ?? 'permanent';
 $roleLabel = $employmentType === 'intern' ? 'Intern' : ($employmentType === 'permanent' ? 'permanent employee' : 'Probationary Employee');
+
+$customBody = $docRequest['custom_template_body'];
+
+// Lets HR-authored custom template text reference dynamic fields via
+// {{token}} without needing raw PHP. Deliberately does NOT htmlspecialchars()
+// substituted values -- HR is trusted to author HTML/inline-tag template
+// text, same trust level as the existing hardcoded body strings.
+function fillTemplatePlaceholders(string $template, array $values): string {
+    return strtr($template, array_combine(
+        array_map(fn($k) => '{{' . $k . '}}', array_keys($values)),
+        array_values($values)
+    ));
+}
+
+$templateValues = [
+    'name'              => alv($fullName),
+    'designation'       => alv($designation, 'Staff'),
+    'department'        => $department ? alv($department) : '',
+    'join_date'         => alv($joinDate, '[Date of Joining]'),
+    'last_working_date' => alv($lastWorkingDate),
+    'role_label'        => alv($roleLabel, 'employee'),
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -111,6 +133,9 @@ $roleLabel = $employmentType === 'intern' ? 'Intern' : ($employmentType === 'per
 
 <p>To Whom It May Concern,</p>
 
+<?php if ($customBody !== null): ?>
+<?php echo fillTemplatePlaceholders($customBody, $templateValues); ?>
+<?php else: ?>
 <p>
     This is to certify that <b><?php echo alv($fullName); ?></b> was employed at
     <b>TravHub Global Limited</b> as <b><?php echo alv($designation, 'Staff'); ?></b><?php echo $department ? ', ' . alv($department) . ' Department' : ''; ?>,
@@ -124,6 +149,7 @@ $roleLabel = $employmentType === 'intern' ? 'Intern' : ($employmentType === 'per
 <p>
     We wish them continued success in their future career endeavours.
 </p>
+<?php endif; ?>
 
 <table class="details">
     <tr><td>Employee Name</td><td>:</td><td><b><?php echo alv($fullName); ?></b></td></tr>

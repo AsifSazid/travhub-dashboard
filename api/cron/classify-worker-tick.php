@@ -320,14 +320,18 @@ function processOneWindow(PDO $pdo, array $job, string $apiKey, string $model, a
     if (file_exists($originalPdfPath)) {
         $commitToken = bin2hex(random_bytes(24));
         $expiresAt   = date('Y-m-d H:i:s', strtotime('+2 hours'));
+        // (2027-01-02 fix) job_id is stored on the token row so
+        // commit-documents.php can mark classify_jobs.status='committed'
+        // once this token is actually committed — see that file's
+        // processItem() and the 2027-01-02 migration that added this column.
         $tokenIns = $pdo->prepare("
             INSERT INTO classify_tokens
-                (token, traveler_id, tmp_path, original_filename, file_size, mime_type,
+                (token, traveler_id, job_id, tmp_path, original_filename, file_size, mime_type,
                  page_count, classify_result, passport_analysis, expires_at)
-            VALUES (?, ?, ?, ?, ?, 'application/pdf', ?, ?, NULL, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 'application/pdf', ?, ?, NULL, ?)
         ");
         $tokenIns->execute([
-            $commitToken, $job['traveler_sys_id'], $originalPdfPath, $job['original_filename'],
+            $commitToken, $job['traveler_sys_id'], $jobId, $originalPdfPath, $job['original_filename'],
             filesize($originalPdfPath), $totalPages,
             json_encode($finalResult, JSON_UNESCAPED_UNICODE), $expiresAt,
         ]);

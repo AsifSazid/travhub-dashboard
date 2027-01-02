@@ -65,6 +65,18 @@ include_once('./authenticate.php');
         .size-row .size-val { font-family:var(--font-mono); font-size:13px; font-weight:700; color:var(--accent); min-width:92px; text-align:right; }
         .hint { font-size:11.5px; color:var(--ink-3); margin-top:6px; }
 
+        .color-grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+        .color-row { display:flex; align-items:center; gap:8px; }
+        .color-row input[type=color] {
+            width:42px; height:40px; padding:2px; border:1.5px solid var(--border-2); border-radius:8px;
+            cursor:pointer; background:#fff; flex-shrink:0;
+        }
+        .color-row input[type=text] {
+            width:100%; padding:10px 12px; border:1.5px solid var(--border-2); border-radius:8px;
+            font-size:13px; font-family: var(--font-mono); color:var(--ink); background:var(--bg); text-transform:lowercase;
+        }
+        .color-row input[type=text]:focus { outline:none; border-color:var(--accent); background:#fff; }
+
         .preview-wrap { display:flex; flex-direction:column; align-items:center; gap:16px; margin-top:22px; padding-top:22px; border-top:1px dashed var(--border-2); }
         .preview-box {
             width:220px; height:220px; border-radius:12px; background:#fff; border:1px solid var(--border-2);
@@ -104,7 +116,7 @@ include_once('./authenticate.php');
                     <div class="logo"><i class="fa-solid fa-qrcode"></i></div>
                     <div>
                         <div class="brand-name">QR Code Generator</div>
-                        <div class="brand-sub">যেকোনো লিংক/টেক্সট থেকে QR কোড — 1:1 রেশিওতে PNG ডাউনলোড</div>
+                        <div class="brand-sub">যেকোনো লিংক/টেক্সট থেকে QR কোড — কাস্টম কালার, কর্নার রেডিয়াস, 1:1 PNG ডাউনলোড</div>
                     </div>
                 </div>
 
@@ -122,6 +134,33 @@ include_once('./authenticate.php');
                         </div>
                         <div class="hint">মিনিমাম 500×500 px — সবসময় স্কয়ার (1:1) থাকবে</div>
                     </div>
+
+                    <div class="field">
+                        <label for="qrRadius">কর্নার রেডিয়াস</label>
+                        <div class="size-row">
+                            <input type="range" id="qrRadius" min="0" max="50" step="1" value="0">
+                            <span class="size-val" id="qrRadiusVal">0%</span>
+                        </div>
+                        <div class="hint">০% = চারকোণা, ৫০% = পুরোপুরি গোল — ডাউনলোড/কপি করা ছবিতেও প্রযোজ্য (transparent কর্নার)</div>
+                    </div>
+
+                    <div class="color-grid">
+                        <div class="field">
+                            <label for="qrColor">QR কালার (ফোরগ্রাউন্ড)</label>
+                            <div class="color-row">
+                                <input type="color" id="qrColorPicker" value="#000000">
+                                <input type="text" id="qrColorHex" value="#000000" maxlength="7" placeholder="#000000">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="qrBgColor">ব্যাকগ্রাউন্ড কালার</label>
+                            <div class="color-row">
+                                <input type="color" id="qrBgColorPicker" value="#ffffff">
+                                <input type="text" id="qrBgColorHex" value="#ffffff" maxlength="7" placeholder="#ffffff">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="hint" style="margin:-10px 0 18px;">হেক্স কোড (যেমন #1b2a4a) বসালেও কালার পরিবর্তন হবে</div>
 
                     <div class="preview-wrap">
                         <div class="preview-box" id="previewBox">
@@ -145,65 +184,157 @@ include_once('./authenticate.php');
 
     <script>
     (function () {
-        const qrInput     = document.getElementById('qrInput');
-        const qrSize      = document.getElementById('qrSize');
-        const qrSizeVal   = document.getElementById('qrSizeVal');
-        const previewBox  = document.getElementById('previewBox');
-        const downloadBtn = document.getElementById('downloadBtn');
-        const copyBtn     = document.getElementById('copyBtn');
-        const statusMsg   = document.getElementById('statusMsg');
+        const qrInput       = document.getElementById('qrInput');
+        const qrSize        = document.getElementById('qrSize');
+        const qrSizeVal     = document.getElementById('qrSizeVal');
+        const qrRadius      = document.getElementById('qrRadius');
+        const qrRadiusVal   = document.getElementById('qrRadiusVal');
+        const colorPicker   = document.getElementById('qrColorPicker');
+        const colorHex      = document.getElementById('qrColorHex');
+        const bgColorPicker = document.getElementById('qrBgColorPicker');
+        const bgColorHex    = document.getElementById('qrBgColorHex');
+        const previewBox    = document.getElementById('previewBox');
+        const downloadBtn   = document.getElementById('downloadBtn');
+        const copyBtn       = document.getElementById('copyBtn');
+        const statusMsg     = document.getElementById('statusMsg');
 
-        let debounceTimer = null;
-        let currentUrl    = '';
+        let debounceTimer  = null;
+        let currentBlob    = null; // final rounded PNG blob, ready to download/copy
+
+        const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
         function setStatus(msg, type) {
             statusMsg.textContent = msg || '';
             statusMsg.className = 'status' + (type ? ' ' + type : '');
         }
 
+        function normalizeHex(hex) {
+            if (!HEX_RE.test(hex)) return null;
+            if (hex.length === 4) { // #abc -> #aabbcc
+                hex = '#' + [...hex.slice(1)].map(c => c + c).join('');
+            }
+            return hex.toLowerCase();
+        }
+
+        // Keep the text box and the native color swatch in sync both ways.
+        function wireColorPair(pickerEl, hexEl) {
+            pickerEl.addEventListener('input', function () {
+                hexEl.value = pickerEl.value;
+                debouncedRender();
+            });
+            hexEl.addEventListener('input', function () {
+                const norm = normalizeHex(hexEl.value.trim());
+                if (norm) {
+                    pickerEl.value = norm;
+                    debouncedRender();
+                }
+            });
+        }
+        wireColorPair(colorPicker, colorHex);
+        wireColorPair(bgColorPicker, bgColorHex);
+
+        function hexToApiFormat(hex) {
+            // QRServer API accepts bare hex (no '#') for color/bgcolor.
+            return hex.replace('#', '');
+        }
+
         function buildQrUrl(size) {
             const data = qrInput.value.trim();
             if (!data) return '';
+            const fg = hexToApiFormat(normalizeHex(colorHex.value.trim()) || '#000000');
+            const bg = hexToApiFormat(normalizeHex(bgColorHex.value.trim()) || '#ffffff');
             // ecc=M is enough here (no logo overlay on this generic tool); margin small but present.
             return 'https://api.qrserver.com/v1/create-qr-code/?size=' + size + 'x' + size +
-                   '&margin=10&ecc=M&data=' + encodeURIComponent(data);
+                   '&margin=10&ecc=M&color=' + fg + '&bgcolor=' + bg +
+                   '&data=' + encodeURIComponent(data);
+        }
+
+        // Draws the fetched QR image onto a canvas, clipped to a rounded-rect
+        // (corners become transparent), at the given pixel size. Returns a Promise<Blob>.
+        function roundedCanvasBlob(imgUrl, size, radiusPct) {
+            return fetch(imgUrl)
+                .then(function (resp) {
+                    if (!resp.ok) throw new Error('fetch failed');
+                    return resp.blob();
+                })
+                .then(function (blob) {
+                    return new Promise(function (resolve, reject) {
+                        const img = new Image();
+                        img.onload = function () {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = size;
+                            canvas.height = size;
+                            const ctx = canvas.getContext('2d');
+
+                            const radius = (radiusPct / 100) * (size / 2); // 50% = fully round
+                            ctx.save();
+                            ctx.beginPath();
+                            if (ctx.roundRect) {
+                                ctx.roundRect(0, 0, size, size, radius);
+                            } else {
+                                // Manual rounded-rect path fallback for older browsers.
+                                const r = radius;
+                                ctx.moveTo(r, 0);
+                                ctx.arcTo(size, 0, size, size, r);
+                                ctx.arcTo(size, size, 0, size, r);
+                                ctx.arcTo(0, size, 0, 0, r);
+                                ctx.arcTo(0, 0, size, 0, r);
+                                ctx.closePath();
+                            }
+                            ctx.clip();
+                            ctx.drawImage(img, 0, 0, size, size);
+                            ctx.restore();
+
+                            canvas.toBlob(function (outBlob) {
+                                if (!outBlob) { reject(new Error('toBlob failed')); return; }
+                                resolve(outBlob);
+                            }, 'image/png');
+                        };
+                        img.onerror = function () { reject(new Error('image load failed')); };
+                        img.src = URL.createObjectURL(blob);
+                    });
+                });
         }
 
         function renderPreview() {
             const size = parseInt(qrSize.value, 10);
+            const radiusPct = parseInt(qrRadius.value, 10);
             qrSizeVal.textContent = size + ' × ' + size + ' px';
+            qrRadiusVal.textContent = radiusPct + '%';
 
             const data = qrInput.value.trim();
             if (!data) {
                 previewBox.innerHTML = '<div class="preview-placeholder">লিংক দিলে এখানে QR কোড প্রিভিউ দেখাবে</div>';
                 downloadBtn.disabled = true;
                 copyBtn.disabled = true;
-                currentUrl = '';
+                currentBlob = null;
                 setStatus('', '');
                 return;
             }
 
-            // Preview box stays small (220x220) regardless of actual download size.
-            currentUrl = buildQrUrl(size);
+            setStatus('লোড হচ্ছে…', '');
             const previewImgUrl = buildQrUrl(300);
 
-            setStatus('লোড হচ্ছে…', '');
-            const img = new Image();
-            img.onload = function () {
-                previewBox.innerHTML = '';
-                previewBox.appendChild(img);
-                downloadBtn.disabled = false;
-                copyBtn.disabled = false;
-                setStatus('প্রস্তুত — ' + size + '×' + size + ' px এ ডাউনলোড করা যাবে', 'ok');
-            };
-            img.onerror = function () {
-                previewBox.innerHTML = '<div class="preview-placeholder">QR কোড লোড করা যায়নি। আবার চেষ্টা করুন।</div>';
-                downloadBtn.disabled = true;
-                copyBtn.disabled = true;
-                setStatus('লোড ব্যর্থ হয়েছে', 'err');
-            };
-            img.alt = 'QR Preview';
-            img.src = previewImgUrl;
+            roundedCanvasBlob(previewImgUrl, 300, radiusPct)
+                .then(function (blob) {
+                    const url = URL.createObjectURL(blob);
+                    const img = new Image();
+                    img.onload = function () {
+                        previewBox.innerHTML = '';
+                        previewBox.appendChild(img);
+                        downloadBtn.disabled = false;
+                        copyBtn.disabled = false;
+                        setStatus('প্রস্তুত — ' + size + '×' + size + ' px এ ডাউনলোড করা যাবে', 'ok');
+                    };
+                    img.alt = 'QR Preview';
+                    img.src = url;
+                })
+                .catch(function () {
+                    previewBox.innerHTML = '<div class="preview-placeholder">QR কোড লোড করা যায়নি। আবার চেষ্টা করুন।</div>';
+                    downloadBtn.disabled = true;
+                    copyBtn.disabled = true;
+                    setStatus('লোড ব্যর্থ হয়েছে', 'err');
+                });
         }
 
         function debouncedRender() {
@@ -216,15 +347,25 @@ include_once('./authenticate.php');
             qrSizeVal.textContent = qrSize.value + ' × ' + qrSize.value + ' px';
             if (qrInput.value.trim()) debouncedRender();
         });
+        qrRadius.addEventListener('input', function () {
+            qrRadiusVal.textContent = qrRadius.value + '%';
+            if (qrInput.value.trim()) debouncedRender();
+        });
+
+        // Builds the final full-size rounded PNG blob at the chosen download size.
+        async function buildFinalBlob() {
+            const size = parseInt(qrSize.value, 10);
+            const radiusPct = parseInt(qrRadius.value, 10);
+            const fullUrl = buildQrUrl(size);
+            return roundedCanvasBlob(fullUrl, size, radiusPct);
+        }
 
         downloadBtn.addEventListener('click', async function () {
-            if (!currentUrl) return;
+            if (!qrInput.value.trim()) return;
             downloadBtn.disabled = true;
             setStatus('ডাউনলোডের জন্য প্রস্তুত হচ্ছে…', '');
             try {
-                const resp = await fetch(currentUrl);
-                if (!resp.ok) throw new Error('fetch failed');
-                const blob = await resp.blob();
+                const blob = await buildFinalBlob();
                 const blobUrl = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 const size = qrSize.value;
@@ -243,10 +384,9 @@ include_once('./authenticate.php');
         });
 
         copyBtn.addEventListener('click', async function () {
-            if (!currentUrl) return;
+            if (!qrInput.value.trim()) return;
             try {
-                const resp = await fetch(currentUrl);
-                const blob = await resp.blob();
+                const blob = await buildFinalBlob();
                 await navigator.clipboard.write([
                     new ClipboardItem({ [blob.type]: blob })
                 ]);

@@ -483,6 +483,11 @@ require_once __DIR__ . '/../server/permissions.php';
                         <i class="fa-solid fa-qrcode mr-3"></i>
                         <span class="sidebar-text transition-all duration-300">QR Code Generator</span>
                     </a>
+                    <a href="../calendar/2027/index.php" target="_blank"
+                        class="flex items-center p-3 rounded-lg text-gray-300 hover:bg-slate-700">
+                        <i class="fa-solid fa-calendar-days mr-3"></i>
+                        <span class="sidebar-text transition-all duration-300">2027 Calendar</span>
+                    </a>
                 </div>
             </div>
 

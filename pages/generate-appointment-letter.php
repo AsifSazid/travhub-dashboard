@@ -137,6 +137,35 @@ if ($payStructure) {
 }
 
 $isPermanent = $letterType === 'permanent';
+
+$customBody = $docRequest['custom_template_body'];
+
+// Lets HR-authored custom template text reference dynamic fields via
+// {{token}} without needing raw PHP. Deliberately does NOT htmlspecialchars()
+// substituted values -- HR is trusted to author HTML/inline-tag template
+// text, same trust level as the existing hardcoded body strings. Scope:
+// only the opening "Dear ... is pleased to appoint you..." paragraph is
+// overridable here -- Part A/B legal clauses, annexures, acceptance and
+// signature blocks always stay fixed/company-controlled, same principle
+// as the NOC/Experience Certificate wiring.
+function fillTemplatePlaceholders(string $template, array $values): string {
+    return strtr($template, array_combine(
+        array_map(fn($k) => '{{' . $k . '}}', array_keys($values)),
+        array_values($values)
+    ));
+}
+
+$engagementLabelForTokens = $isPermanent
+    ? 'permanent worker'
+    : ($letterType === 'intern' ? 'Intern' : 'Probationary Employee');
+
+$templateValues = [
+    'name'             => alv($fullName, '[Employee Full Name]'),
+    'surname'          => alv($surname, '[Mr./Ms. Surname]'),
+    'designation'      => alv($designation, '[Designation]'),
+    'department'       => alv($department),
+    'engagement_label' => $engagementLabelForTokens,
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -185,7 +214,11 @@ $isPermanent = $letterType === 'permanent';
 <p><?php echo alv($fullName, '[Employee Full Name]'); ?><br><?php echo $presentAddress; ?></p>
 <p><strong>Subject: Appointment as <?php echo alv($designation, '[Designation]'); ?></strong></p>
 <p>Dear <?php echo alv($surname, '[Mr./Ms. Surname]'); ?>,</p>
+<?php if ($customBody !== null): ?>
+<?php echo fillTemplatePlaceholders($customBody, $templateValues); ?>
+<?php else: ?>
 <p>TravHub Global Limited ("the Company"), Registration No. C-196691/2024, is pleased to appoint you as a permanent worker under section 4 of the Bangladesh Labour Act, 2006, subject to satisfactory completion of probation, on the following terms.</p>
+<?php endif; ?>
 
 <h2 class="part">PART A — PARTICULARS OF APPOINTMENT</h2>
 <table class="info">
@@ -260,7 +293,11 @@ $engagementLabel = $letterType === 'intern' ? 'Intern' : 'Probationary Employee'
 <p><?php echo alv($fullName, '[Full Name]'); ?><br><?php echo $presentAddress; ?></p>
 <p><strong>Subject: Appointment as <?php echo $engagementLabel; ?> — <?php echo alv($designation, '[Designation]'); ?></strong></p>
 <p>Dear <?php echo alv($surname, '[Mr./Ms. Surname]'); ?>,</p>
+<?php if ($customBody !== null): ?>
+<?php echo fillTemplatePlaceholders($customBody, $templateValues); ?>
+<?php else: ?>
 <p>TravHub Global Limited ("the Company"), Registration No. C-196691/2024, is pleased to appoint you as a <?php echo $engagementLabel; ?> on the following terms.</p>
+<?php endif; ?>
 
 <h2 class="part">PARTICULARS OF APPOINTMENT</h2>
 <table class="info">
